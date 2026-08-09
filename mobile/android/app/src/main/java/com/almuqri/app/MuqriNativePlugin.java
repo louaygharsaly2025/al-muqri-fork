@@ -96,39 +96,78 @@ public class MuqriNativePlugin extends Plugin {
         }
     }
 
-    // ---- Husary reference-audio downloads (native HTTP bypasses WebView CORS) ----
-    private File husaryDir() {
-        File d = new File(getContext().getFilesDir(), "husary");
+    // ---- Reference-audio downloads (native HTTP bypasses WebView CORS) ----
+    // Every supported reciter is served as /quran/<slug>/SSSAAA.mp3 on the same
+    // CDN, so the slug is the only thing that varies. Each gets its own folder
+    // under filesDir so switching reciters never mixes two voices together.
+    // The method names keep their "husary" spelling for JS compatibility.
+
+    /** Whitelist: only [A-Za-z] slugs, so a call can never escape filesDir. */
+    private String reciterOf(PluginCall call) {
+        String r = call.getString("reciter", "husary");
+        if (r == null || !r.matches("[A-Za-z]+")) r = "husary";
+        return r;
+    }
+
+    private File husaryDir(String reciter) {
+        // "husary" keeps its original folder name so audio downloaded by
+        // earlier versions is still found after upgrading.
+        File d = new File(getContext().getFilesDir(), reciter);
         if (!d.exists()) d.mkdirs();
         return d;
     }
 
-    /** Report the folder downloaded Husary mp3s live in (for convertFileSrc). */
+    /** Report the folder a reciter's downloaded mp3s live in (for convertFileSrc). */
     @PluginMethod
     public void getHusaryDir(PluginCall call) {
-        call.resolve(new JSObject().put("dir", husaryDir().getAbsolutePath()));
+        call.resolve(new JSObject().put("dir", husaryDir(reciterOf(call)).getAbsolutePath()));
     }
 
-    /** How many ayat of a surah are already downloaded. */
+    /** How many ayat of a surah are already downloaded for this reciter. */
     @PluginMethod
     public void husaryStatus(PluginCall call) {
         int sura = call.getInt("sura", 0), total = call.getInt("count", 0);
-        File d = husaryDir(); int have = 0;
+        File d = husaryDir(reciterOf(call)); int have = 0;
         for (int a = 1; a <= total; a++)
             if (new File(d, String.format("%03d%03d.mp3", sura, a)).length() > 0) have++;
         call.resolve(new JSObject().put("have", have).put("total", total)
                 .put("dir", d.getAbsolutePath()).put("done", total > 0 && have >= total));
     }
 
-    /** Download one ayah's Husary mp3 from the CDN to internal storage. */
+    /** Of the given ayat, report which are not yet on disk for this reciter.
+     *  Lets the UI ask "this page or the whole surah?" only when something is
+     *  actually missing. */
+    @PluginMethod
+    public void ayatStatus(PluginCall call) {
+        int sura = call.getInt("sura", 0);
+        JSArray want = call.getArray("ayat");
+        File d = husaryDir(reciterOf(call));
+        JSArray missing = new JSArray();
+        try {
+            for (Object o : want.toList()) {
+                int a = (o instanceof Number) ? ((Number) o).intValue()
+                                              : Integer.parseInt(String.valueOf(o));
+                if (new File(d, String.format("%03d%03d.mp3", sura, a)).length() <= 0)
+                    missing.put(a);
+            }
+        } catch (Exception e) {
+            call.reject("bad ayat list: " + e.getMessage());
+            return;
+        }
+        call.resolve(new JSObject().put("missing", missing)
+                .put("dir", d.getAbsolutePath()));
+    }
+
+    /** Download one ayah's mp3 for the chosen reciter to internal storage. */
     @PluginMethod
     public void downloadHusaryAyah(PluginCall call) {
         int sura = call.getInt("sura", 0), aya = call.getInt("aya", 0);
-        File f = new File(husaryDir(), String.format("%03d%03d.mp3", sura, aya));
+        String reciter = reciterOf(call);
+        File f = new File(husaryDir(reciter), String.format("%03d%03d.mp3", sura, aya));
         if (f.length() > 0) { call.resolve(new JSObject().put("ok", true).put("cached", true)); return; }
         java.net.HttpURLConnection c = null;
         try {
-            String url = "https://audio-cdn.tarteel.ai/quran/husary/"
+            String url = "https://audio-cdn.tarteel.ai/quran/" + reciter + "/"
                     + String.format("%03d%03d.mp3", sura, aya);
             c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
             c.setConnectTimeout(15000); c.setReadTimeout(30000);

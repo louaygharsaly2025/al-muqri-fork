@@ -1,0 +1,20 @@
+{
+  "_comment": "Reciters with word-level segment data on the QUL API that also live on audio-cdn.tarteel.ai under the same /quran/<slug>/SSSAAA.mp3 pattern the app already uses. qul_id is the recitation id for https://qul.tarteel.ai/api/v1/audio/ayah_segments/<qul_id>. Verified 2026-08-07.",
+  "default": "husary",
+  "reciters": [
+    { "slug": "husary",              "qul_id": 20, "en": "Mahmoud Khalil Al-Husary",      "ar": "محمود خليل الحصري",        "bundled": true },
+    { "slug": "husaryMuallim",       "qul_id": 22, "en": "Al-Husary — Mu'allim (teaching)","ar": "الحصري — المعلّم",         "bundled": false },
+    { "slug": "husaryMujawwad",      "qul_id": 21, "en": "Al-Husary — Mujawwad",          "ar": "الحصري — مجوّد",           "bundled": false },
+    { "slug": "alafasy",             "qul_id": 18, "en": "Mishari Rashid al-Afasy",       "ar": "مشاري راشد العفاسي",       "bundled": false },
+    { "slug": "maherAlMuaiqly",      "qul_id": 13, "en": "Maher al-Muaiqly",              "ar": "ماهر المعيقلي",            "bundled": false },
+    { "slug": "abdulBasitMurattal",  "qul_id": 15, "en": "AbdulBasit — Murattal",         "ar": "عبد الباسط — مرتّل",       "bundled": false },
+    { "slug": "abdulBasitMujawwad",  "qul_id": 14, "en": "AbdulBasit — Mujawwad",         "ar": "عبد الباسط — مجوّد",       "bundled": false },
+    { "slug": "minshawyMurattal",    "qul_id": 24, "en": "Al-Minshawi — Murattal",        "ar": "المنشاوي — مرتّل",         "bundled": false },
+    { "slug": "ghamadi",             "qul_id": 19, "en": "Saad al-Ghamdi",                "ar": "سعد الغامدي",              "bundled": false },
+    { "slug": "abuBakrAlShatri",     "qul_id": 17, "en": "Abu Bakr ash-Shatri",           "ar": "أبو بكر الشاطري",          "bundled": false },
+    { "slug": "yasserAlDosari",      "qul_id": 26, "en": "Yasser al-Dosari",              "ar": "ياسر الدوسري",             "bundled": false },
+    { "slug": "saudAlShuraim",       "qul_id": 25, "en": "Saud ash-Shuraim",              "ar": "سعود الشريم",              "bundled": false },
+    { "slug": "khalifaAlTunaiji",    "qul_id": 23, "en": "Khalifa al-Tunaiji",            "ar": "خليفة الطنيجي",            "bundled": false },
+    { "slug": "abdulrahmanAlSudais", "qul_id": 16, "en": "Abdurrahman as-Sudais",         "ar": "عبد الرحمن السديس",        "bundled": false, "warning": "segment data looked sparse on spot-check (2 segments for a 4-word ayah) — verify before shipping" }
+  ]
+}

@@ -40,11 +40,25 @@
   /* page-nav wrapper is transparent on desktop (children flow as before),
      but becomes its own full-width row on mobile. */
   .pagenav{display:contents}
+  .rowbreak{display:none}     /* mobile-only line break inside the header */
   select,button{font-family:system-ui,sans-serif;font-size:13.5px;
     border-radius:9px;border:1px solid var(--line);
     background:var(--panel2);color:var(--ink);padding:9px 14px;cursor:pointer}
   button:hover:not(:disabled){border-color:var(--gold)}
   button:disabled{opacity:.4;cursor:not-allowed}
+  /* A <select> always renders its selected value, so to show a FIXED caption
+     ("قارئ · Reciter") the real select is laid transparently over a labelled
+     chip. Tapping the chip opens the native picker as usual. */
+  .field{position:relative;display:inline-flex;align-items:center;
+    justify-content:center;gap:5px;font-family:system-ui,sans-serif;
+    font-size:13.5px;border-radius:9px;border:1px solid var(--line);
+    background:var(--panel2);color:var(--ink);padding:9px 14px;cursor:pointer}
+  .field:hover{border-color:var(--gold)}
+  .field > i{font-style:normal;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .field > i::after{content:' ⌄';color:var(--muted)}
+  .field > select{position:absolute;inset:0;width:100%;height:100%;
+    opacity:0;border:0;padding:0;margin:0;cursor:pointer}
   .go{background:var(--gold);color:#191307;border-color:var(--gold);
       font-weight:700;font-size:14.5px;padding:11px 24px}
   .go.live{background:var(--bad);border-color:var(--bad);color:#fff}
@@ -155,6 +169,88 @@
     min-width:0;flex:1 1 auto}
   .selbar .hint.big{font-size:15px;color:var(--ink)}
   .reason.join{color:var(--gold);margin-top:4px}
+  /* The Mistakes button pulses light red while there are unseen mistakes.
+     Stops when the panel is opened, or when nothing is wrong any more. */
+  @keyframes mistflash{
+    0%,100%{background:var(--panel2);border-color:var(--gold);color:var(--ink)}
+    50%    {background:rgba(255,120,116,.32);border-color:#ff9b97;color:#ffd9d7}}
+  #panel.alert{animation:mistflash 1s ease-in-out infinite}
+  /* Ask before downloading recitation audio — a whole surah can be ~90 MB. */
+  .ask-back{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:120;
+    display:none;align-items:center;justify-content:center;padding:20px}
+  .ask-back.show{display:flex}
+  .ask-back.fading{background:transparent}
+  .ask-back.fading .ask{display:none}
+  .ask{background:var(--panel2);border:1px solid var(--gold);border-radius:16px;
+    padding:18px;max-width:340px;width:100%;
+    box-shadow:0 12px 40px rgba(0,0,0,.7)}
+  .ask h4{margin:0 0 6px;font-size:16px;color:var(--gold)}
+  .ask p{margin:0 0 14px;font-family:system-ui,sans-serif;font-size:12.5px;
+    color:var(--muted);line-height:1.5}
+  .ask button{display:block;width:100%;margin:7px 0;padding:11px;
+    font-family:system-ui,sans-serif;font-size:13px;text-align:center}
+  .ask button.primary{background:var(--gold);color:#08130d;font-weight:700;
+    border-color:var(--gold)}
+  .ask button.ghost{color:var(--muted)}
+  /* First-launch note: Arabic first, English under it. */
+  .ask.note p.ar{font-family:'Amiri',Georgia,serif;font-size:17px;line-height:1.8;
+    color:var(--gold);margin-bottom:10px;direction:rtl}
+  .ask.note p.en{font-family:system-ui,sans-serif;font-size:12.5px;line-height:1.55;
+    color:var(--ink);direction:ltr;margin-bottom:4px}
+  .ask .nochk{display:flex;align-items:center;gap:8px;margin:12px 0 2px;
+    font-family:system-ui,sans-serif;font-size:11.5px;color:var(--muted);
+    cursor:pointer;line-height:1.35}
+  .ask .nochk input{flex:0 0 auto;width:16px;height:16px;accent-color:var(--gold)}
+  /* ---- Settings sheet ---- */
+  .ask.settings{max-width:420px;max-height:82vh;overflow-y:auto;text-align:start}
+  /* The hardware reminder must sit ABOVE the settings sheet — same z-index
+     meant the sheet (later in the DOM) covered it until Settings was closed. */
+  #setNoteBack{z-index:140}
+  .ask .langtog{display:inline-flex;border:1px solid var(--line);
+    border-radius:999px;overflow:hidden;float:inline-end;margin-inline-start:8px}
+  .ask .langtog button{margin:0;padding:4px 10px;border:0;border-radius:0;width:auto;
+    background:transparent;color:var(--muted);font-family:system-ui,sans-serif;
+    font-size:11px;font-weight:400}
+  .ask .langtog button.on{background:var(--gold);color:#08130d;font-weight:700}
+  .setgrp{margin:14px 0 4px;font-family:system-ui,sans-serif;font-size:11px;
+    letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+  .setrow{margin:12px 0;font-family:system-ui,sans-serif}
+  .setrow .lbl{display:flex;justify-content:space-between;gap:10px;
+    font-size:12.5px;color:var(--ink)}
+  .setrow .val{color:var(--gold);font-weight:700;white-space:nowrap}
+  .setrow .desc{font-size:11px;color:var(--muted);line-height:1.45;margin:3px 0 5px}
+  .setrow input[type=range]{width:100%;accent-color:var(--gold);margin:0}
+  .setrow.toggle .lbl{align-items:center}
+  .setrow input[type=checkbox]{width:17px;height:17px;accent-color:var(--gold)}
+  .setbtns{display:flex;gap:8px;margin-top:16px}
+  .setbtns button{flex:1 1 0;margin:0}
+  /* ---- Custom page scrollbar ----
+     The native bar renders on the LEFT under dir="rtl" and its thumb is too
+     thin to grab on a phone, so it is hidden and replaced by this overlay:
+     a track pinned to the right edge with a large round grab handle. */
+  .wrap{scrollbar-width:none}
+  .wrap::-webkit-scrollbar{width:0;height:0}
+  #pscroll{position:fixed;width:26px;z-index:45;display:none;touch-action:none;
+    -webkit-user-select:none;user-select:none}
+  #pscroll.show{display:block}
+  #pscroll .trk{position:absolute;left:50%;transform:translateX(-50%);
+    top:0;bottom:0;width:6px;border-radius:99px;
+    background:rgba(255,255,255,.10)}
+  #pthumb{position:absolute;left:50%;transform:translateX(-50%);
+    width:8px;border-radius:99px;background:var(--gold);min-height:44px;
+    box-shadow:0 0 10px rgba(201,162,39,.45)}
+  /* the grab ball, centred on the thumb */
+  #pthumb::after{content:'';position:absolute;left:50%;top:50%;
+    width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;
+    background:var(--gold);border:2px solid #0d1310;
+    box-shadow:0 2px 8px rgba(0,0,0,.55)}
+  #pthumb.drag::after{background:#e8c53f;transform:scale(1.12)}
+  .wrap::-webkit-scrollbar{width:11px}
+  .wrap::-webkit-scrollbar-track{background:rgba(255,255,255,.07);
+    border-radius:99px;margin:6px 0}
+  .wrap::-webkit-scrollbar-thumb{background:var(--gold);border-radius:99px;
+    border:2px solid var(--bg);min-height:40px}
+  .wrap::-webkit-scrollbar-thumb:active{background:#e0b83a}
   /* Reference-audio availability now lives in the header, shown only while a
      selection is active. */
   .audio-status{font-family:system-ui,sans-serif;font-size:12px;
@@ -259,30 +355,56 @@
     body{display:flex;flex-direction:column;height:100vh;height:100dvh;
       overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
     /* --- header: 3 tight control rows, NO title (max mushaf) --- */
-    header{flex:0 0 auto;position:static;gap:5px;
-      padding:calc(4px + env(safe-area-inset-top)) 6px 5px;
+    header{flex:0 0 auto;position:static;gap:4px;
+      padding:calc(4px + env(safe-area-inset-top)) 5px 5px;
       justify-content:flex-start;align-items:stretch}
     h1{display:none}                                     /* title removed to save space */
-    header select,header button{padding:5px 6px;font-size:11px;border-radius:8px;
-      text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    /* Row 1: [ surah ........ ] [ ‹ page › ] — sized to fill the row so Start
-       is pushed to row 2 (not crammed up here). */
-    #sura{order:1;flex:1 1 48%;min-width:0}
-    .pagenav{order:2;display:flex;flex:1 1 48%;gap:4px;min-width:0}
-    #prevPg,#nextPg{flex:0 0 auto;padding:5px 9px}
-    #pageSel{flex:1 1 0;min-width:0}
-    /* Row 2: [ Start — full width ] */
-    .go{order:3;flex:1 1 100%;padding:6px 14px;font-size:12.5px;font-weight:700}
-    /* Row 3: [ Normal Reading | Tajweed ] */
+    header select,header button,header .field{padding:5px 4px;font-size:10.5px;
+      border-radius:8px;text-align:center;white-space:nowrap;overflow:hidden;
+      text-overflow:ellipsis}
+    header .field > select{padding:0}
+    header .field > i::after{content:' ⌄';margin-inline-start:1px}
+    /* The header is dir="rtl", so the FIRST item in `order` renders on the
+       RIGHT. Rows below are described as they appear on screen, left→right.
+       Row 1: [ ‹ صفحة · Page › ] [ السورة · Surah ] [ قارئ · Reciter ] */
+    #reciterField{order:1;flex:1 1 29%;min-width:0}
+    #suraField{order:2;flex:1 1 29%;min-width:0}
+    .pagenav{order:3;display:flex;flex:1 1 36%;gap:3px;min-width:0}
+    #prevPg,#nextPg{flex:0 0 auto;padding:5px 7px}
+    #pageField{flex:1 1 0;min-width:0}
+    /* Row 2: [ قراءة عادية · Normal Reading ] [ تجويد · Tajweed ] */
     #listen{order:4;flex:1 1 100%}
     .seg{display:flex;width:100%}
     .seg button{flex:1 1 50%;padding:5px 4px;font-size:10.5px;line-height:1.15;
       white-space:normal}
-    /* Row 3: [ Clear ] [ Mistakes ] [ − ][ + ] */
-    #clr{order:5;flex:1 1 auto;padding:6px 8px;font-size:11.5px}
-    #panel{order:6;flex:1 1 auto;padding:6px 8px;font-size:11.5px}
-    .sizer{order:7;position:static;flex:0 0 auto;flex-direction:row;gap:5px;transform:none}
-    .sizer button{width:30px;height:30px;font-size:18px;border-width:2px;padding:0}
+    /* Row 3: [ − ][ + ] [ الأخطاء · Mistakes ] [ مسح · Clear ] [ ● ابدأ · Start ] */
+    /* flex-basis:0 — the three buttons SHARE whatever is left after the −/+
+       circles instead of demanding their text width. With `auto` they overflow
+       and push the circles onto a row of their own, and how much they overflow
+       depends on device font metrics (fine in Chrome, wrapped on the phone). */
+    #settingsBtn{order:5;flex:1.25 1 0;min-width:0;padding:6px 6px;font-size:10.5px}
+    #clr{order:6;flex:1 1 0;min-width:0;padding:6px 4px;font-size:10px}
+    #panel{order:7;flex:1.3 1 0;min-width:0;padding:6px 4px;font-size:10px}
+    /* Must stay on row 3 with Start/Clear/Mistakes — hence the small circles. */
+    /* Row 4, alone: [ − ][ + ] on the left, [ إعدادات · Settings ] on the right.
+       flex:0 0 100% (NOT 1 1 100%) — a shrinkable break collapses to zero and
+       fails to break the line, which is how row 3 ended up overcrowded. */
+    /* display:block is REQUIRED here — the base rule hides it for desktop, and
+       a display:none element cannot break a flex line. */
+    .rowbreak{display:block;order:8;flex:0 0 100%;width:100%;height:0;
+      margin:0;padding:0;border:0}
+    /* Row 4: [ − ][ + ] on the left, [ ● ابدأ · Start ] on the right — Start is
+       the primary action, so it gets the roomy row; Settings sits with the
+       other secondary buttons on row 3. */
+    .go{order:9;flex:1 1 auto;padding:7px 10px;font-size:12.5px;font-weight:700}
+    .sizer{order:10;position:static;flex:0 0 auto;flex-direction:row;gap:5px;
+      transform:none;align-self:center}
+    /* Gold outline on the header controls (Start is already gold-filled, and
+       the −/+ keep their cyan treatment). */
+    header .field,header .seg,header #clr,header #panel,
+    header #settingsBtn{border-color:var(--gold)}
+    .sizer button{width:22px;height:22px;font-size:13px;border-width:2px;padding:0;
+      box-shadow:0 0 7px rgba(38,214,236,.45)}
     .spacer{display:none}
     .meter,.badge,.audio-status{display:none!important}
     /* --- verse zone (the only scroller, gets the rest ~78%) --- */
@@ -313,23 +435,26 @@
 
 <header>
   <h1>ال<span>مقرئ</span> · Al‑Muqri’</h1>
-  <select id="sura"></select>
+  <span class="field" id="suraField"><i>السورة · Surah</i><select id="sura"></select></span>
   <div class="pagenav">
     <button id="prevPg">‹</button>
-    <select id="pageSel"></select>
+    <span class="field" id="pageField"><i>صفحة · Page</i><select id="pageSel"></select></span>
     <button id="nextPg">›</button>
   </div>
   <button class="go" id="rec">● ابدأ · Start</button>
+  <span class="field" id="reciterField"><i>قارئ · Reciter</i><select id="reciter" title="القارئ · Reciter"></select></span>
   <button id="clr">مسح · Clear</button>
   <span class="seg" id="listen" title="نمط الاستماع للتلاوة المرجعية">
     <button id="segTaj">تجويد · Tajweed</button>
     <button id="segNorm">قراءة عادية · Normal Reading</button>
   </span>
   <button id="panel">الأخطاء · Mistakes ◂</button>
+  <span class="rowbreak"></span>
   <div class="sizer">
     <button id="szPlus" title="تكبير الخط · Larger" aria-label="Larger">+</button>
     <button id="szMinus" title="تصغير الخط · Smaller" aria-label="Smaller">−</button>
   </div>
+  <button id="settingsBtn" class="setbtn">إعدادات · Settings</button>
   <div class="spacer"></div>
   <span class="audio-status" id="selAudioStatus"></span>
   <div class="meter"><i id="lvl"></i></div>
@@ -353,7 +478,65 @@
   </div>
 </div>
 
+<!-- Custom page scrollbar (positioned over the right edge of .wrap by JS). -->
+<div id="pscroll"><div class="trk"></div><div id="pthumb"></div></div>
+
 <div class="tip" id="tip"></div>
+
+<!-- Reminder shown the first time Settings is opened each session. -->
+<div class="ask-back" id="setNoteBack">
+  <div class="ask">
+    <h4>قبل التعديل · Before you adjust</h4>
+    <p class="ar" style="font-family:'Amiri',Georgia,serif;font-size:15px;color:var(--gold);direction:rtl;line-height:1.75">
+      جودة النتيجة تعتمد أولًا على الميكروفون ووضوح صوتك وقربك من الهاتف.
+      إن اطمأننت إلى ذلك فعدِّل المؤشرات أدناه.</p>
+    <p style="direction:ltr">Results depend first on your microphone, how clearly
+      you recite, and how close you hold the phone. If those are good, then
+      adjust the sliders below.</p>
+    <button class="primary" id="setNoteOk">فهمت · Got it</button>
+  </div>
+</div>
+
+<!-- Settings sheet: judging strictness + microphone behaviour. -->
+<div class="ask-back" id="setBack">
+  <div class="ask settings">
+    <h4>إعدادات · Settings
+      <span class="langtog"><button data-l="ar">عربي</button><button data-l="en">EN</button></span>
+    </h4>
+    <div id="setBody"></div>
+    <div class="setbtns">
+      <button class="primary" id="setSave">حفظ · Save</button>
+      <button id="setReset">استعادة الافتراضي · Defaults</button>
+      <button class="ghost" id="setClose">إغلاق · Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Shown once on first launch (until the user opts out). -->
+<div class="ask-back" id="noteBack">
+  <div class="ask note">
+    <h4>ملاحظة · Note</h4>
+    <p class="ar">تحقّق من تلاوتك مع مُعلّمٍ مُتقن — فالتصحيح الآليّ عونٌ لا بديل.</p>
+    <p class="en">Check your recitation with a qualified teacher — this App is
+      an aid, not a substitute.</p>
+    <label class="nochk">
+      <input type="checkbox" id="noteHide">
+      <span>لا تُظهر هذه الرسالة مرة أخرى · Don't show this again</span>
+    </label>
+    <button class="primary" id="noteOk">حسنًا · OK</button>
+  </div>
+</div>
+
+<!-- Asks how much recitation audio to fetch for the chosen reciter. -->
+<div class="ask-back" id="askBack">
+  <div class="ask">
+    <h4 id="askTitle">تنزيل التلاوة · Download recitation</h4>
+    <p id="askBody"></p>
+    <button class="primary" id="askPage">هذه الصفحة فقط · This page only</button>
+    <button id="askSurah">السورة كاملة · Whole surah</button>
+    <button class="ghost" id="askCancel">إلغاء · Cancel</button>
+  </div>
+</div>
 
 
 
@@ -385,6 +568,39 @@
 
 <script src="engine.js"></script>
 <script>
+/* ===== USER SETTINGS ====================================================
+   Judging strictness + microphone/capture behaviour, tunable from the
+   Settings screen and persisted. Judging keys are forwarded to the engine;
+   capture keys are read directly by trimSilence() and the recording loop. */
+var SET_DEFAULTS = {
+  // judging (forwarded to MuqriEngine.setConfig)
+  passRate:0.25, harakaDrop:2, maddLimit:1, strictVowel:true, slack:12,
+  // capture (used here)
+  micThr:0.012, pauseMs:450, minSpeech:0.30, leadIn:0.40
+};
+var SET = Object.assign({}, SET_DEFAULTS);
+function loadSettings(){
+  try{
+    const raw=localStorage.getItem('muqri_settings');
+    if(raw){ const j=JSON.parse(raw);
+      for(const k in SET_DEFAULTS) if(j[k]!==undefined && j[k]!==null) SET[k]=j[k]; }
+  }catch(e){}
+  applySettings();
+}
+function applySettings(){
+  if(window.MuqriEngine && MuqriEngine.setConfig) MuqriEngine.setConfig(SET);
+}
+function saveSettings(){
+  try{ localStorage.setItem('muqri_settings',JSON.stringify(SET)); }catch(e){}
+  applySettings();
+}
+function resetSettings(){
+  SET=Object.assign({},SET_DEFAULTS);
+  try{ localStorage.removeItem('muqri_settings'); }catch(e){}
+  applySettings();
+}
+loadSettings();
+
 /* ===== OFFLINE DATA SHIM (mobile build) =================================
    Serves /sura_info, /page, /health, /reset from bundled quran_data.json so
    the mushaf displays with no server. Audio/analysis endpoints are stubbed
@@ -432,7 +648,7 @@
   // live buffer keeps, which otherwise wastes the 4s window and adds stray
   // phonemes from mic noise. sr assumed 16000.
   function trimSilence(x){
-    const win=320, thr=0.012, margin=1600;      // 20ms windows, ~0.1s margin
+    const win=320, thr=SET.micThr, margin=1600; // 20ms windows, ~0.1s margin
     let start=0, end=x.length;
     for(let i=0;i+win<=x.length;i+=win){
       let s=0; for(let j=0;j<win;j++){const v=x[i+j]; s+=v*v;}
@@ -484,7 +700,11 @@
         // and will turn red if this attempt is actually wrong. (Silent/noise
         // captures are already filtered above, so they cannot downgrade anything.)
         r.aya=sp.aya; words.push(r);
+        // Anything other than good/bad must CLEAR the word, never leave the
+        // previous verdict standing — that was how a stale green survived a
+        // deliberately slurred re-recitation.
         if(r.status==='good'||r.status==='bad') STATE[key]=r.status;
+        else delete STATE[key];
         ERRORS=ERRORS.filter(e=>!(e.aya===sp.aya&&e.word_idx===r.word_idx));
         if(r.status==='bad') ERRORS.push({aya:sp.aya,word_idx:r.word_idx,
           word:(t.words[r.word_idx]||''),expected:r.expected,heard:r.heard,kind:r.kind});
@@ -546,37 +766,95 @@
   const curSura=()=>+((document.getElementById('sura')||{}).value||1);
 
   // ---- Husary reference audio: per-chapter download from CDN (all suras) ----
-  let HUSARY_DIR=null;
-  async function husaryDir(){
-    if(HUSARY_DIR==null){ try{ HUSARY_DIR=(await nativePlugin().getHusaryDir()).dir||''; }
-                          catch(e){ HUSARY_DIR=''; } }
-    return HUSARY_DIR;
+  // ---- reciter selection --------------------------------------------------
+  // Every reciter here has word-level segments on QUL and lives on the same
+  // CDN path (/quran/<slug>/SSSAAA.mp3), so only the slug varies. Timings are
+  // read from audio/timings/<slug>/SSS.json; downloads and the download-state
+  // flag are namespaced per reciter so switching never mixes two voices up.
+  let RECITERS=[{slug:'husary',en:'Mahmoud Khalil Al-Husary',ar:'محمود خليل الحصري'}];
+  let RECITER = (()=>{ try{ return localStorage.getItem('muqri_reciter')||'husary'; }
+                       catch(e){ return 'husary'; } })();
+  const reciterSlug = () => RECITER;
+
+  async function loadReciters(){
+    try{
+      const r=await realFetch('reciters.json');
+      const j=await r.json();
+      if(j&&j.reciters&&j.reciters.length) RECITERS=j.reciters;
+    }catch(e){}
+    if(!RECITERS.some(r=>r.slug===RECITER)) RECITER='husary';
+    const sel=document.getElementById('reciter');
+    if(sel){
+      sel.innerHTML=RECITERS.map(r=>
+        `<option value="${r.slug}"${r.slug===RECITER?' selected':''}>${r.ar} · ${r.en}</option>`).join('');
+      sel.onchange=()=>{
+        RECITER=sel.value;
+        try{ localStorage.setItem('muqri_reciter',RECITER); }catch(e){}
+        RECITER_DIR=null;            // re-resolve the per-reciter folder
+        stopReferenceAudio();
+        // Drop cached {audio_url,segments} so the new voice is fetched.
+        if(window.REF_AUDIO) window.REF_AUDIO.cache={};
+      };
+    }
   }
+
+  let RECITER_DIR=null;
+  async function reciterDir(){
+    if(RECITER_DIR==null){
+      try{ RECITER_DIR=(await nativePlugin().getHusaryDir({reciter:reciterSlug()})).dir||''; }
+      catch(e){ RECITER_DIR=''; }
+    }
+    return RECITER_DIR;
+  }
+  const dlKey = () => 'husary_dl_'+reciterSlug();
   function husaryDownloaded(s){
-    try{ return (localStorage.getItem('husary_dl')||'').split(',').indexOf(String(s))>=0; }
-    catch(e){ return false; }
+    try{
+      // 'husary_dl' is the pre-v6 key: treat it as Husary's list so existing
+      // users don't re-download chapters they already have.
+      const legacy = reciterSlug()==='husary' ? (localStorage.getItem('husary_dl')||'') : '';
+      const cur = localStorage.getItem(dlKey())||'';
+      return (cur+','+legacy).split(',').indexOf(String(s))>=0;
+    }catch(e){ return false; }
   }
   function markHusaryDownloaded(s){
-    try{ const set=new Set((localStorage.getItem('husary_dl')||'').split(',').filter(Boolean));
-         set.add(String(s)); localStorage.setItem('husary_dl',[...set].join(',')); }catch(e){}
+    try{ const set=new Set((localStorage.getItem(dlKey())||'').split(',').filter(Boolean));
+         set.add(String(s)); localStorage.setItem(dlKey(),[...set].join(',')); }catch(e){}
   }
   function husaryReady(s){ return husaryDownloaded(s); }
   async function husaryAudioUrl(sura,aya){
-    const dir=await husaryDir();
+    const dir=await reciterDir();
     return window.Capacitor.convertFileSrc(dir+'/'+pad3(sura)+pad3(aya)+'.mp3');
   }
   async function ensureHusary(sura,count,onProgress){
-    if(husaryReady(sura)) return true;
-    const np=nativePlugin(); if(!np) return false;
-    const q=[]; for(let a=1;a<=count;a++) q.push(a);
-    let done=0;
+    return ensureAyat(sura,Array.from({length:count},(_,i)=>i+1),onProgress);
+  }
+
+  /** Which of these ayat are NOT yet on disk for the current reciter. */
+  async function missingAyat(sura,ayat){
+    const np=nativePlugin(); if(!np) return ayat.slice();
+    try{
+      const r=await np.ayatStatus({sura,ayat,reciter:reciterSlug()});
+      return (r&&r.missing)?r.missing:[];
+    }catch(e){ return ayat.slice(); }
+  }
+
+  /** Download exactly these ayat (4 at a time). Idempotent — already-present
+      files resolve instantly, so re-running over a page is cheap. */
+  async function ensureAyat(sura,ayat,onProgress){
+    const np=nativePlugin();
+    if(!np){ console.log('MUQRI dl: no native plugin'); return false; }
+    const rec=reciterSlug();
+    const q=ayat.slice(), total=q.length; let done=0, failed=0, lastErr='';
+    console.log('MUQRI dl start',rec,'sura',sura,'ayat',total);
     const worker=async()=>{ while(q.length){ const a=q.shift();
-      try{ await np.downloadHusaryAyah({sura,aya:a}); }catch(e){}
-      done++; if(onProgress) onProgress(done,count); } };
+      try{ await np.downloadHusaryAyah({sura,aya:a,reciter:rec}); }
+      catch(e){ failed++; lastErr=(e&&e.message)||String(e);
+                console.log('MUQRI dl FAIL',rec,sura,a,lastErr); }
+      done++; if(onProgress){ try{ onProgress(done,total); }catch(_){} } } };
     await Promise.all([worker(),worker(),worker(),worker()]);
-    try{ const st=await np.husaryStatus({sura,count});
-         if(st.done){ markHusaryDownloaded(sura); return true; } }catch(e){}
-    return false;
+    console.log('MUQRI dl done',rec,'ok',total-failed,'failed',failed,lastErr);
+    if(failed) return false;
+    return true;
   }
 
   // ---- Word-by-word audio: Play Asset Delivery on-demand pack (~382MB) ----
@@ -596,7 +874,9 @@
     finally{ if(handle&&handle.remove) handle.remove(); }
     return WBW_PATH;
   }
-  window.MuqriAudio={ ensureHusary, husaryReady, ensureAudioPack };
+  window.MuqriAudio={ ensureHusary, ensureAyat, missingAyat, husaryReady,
+                      ensureAudioPack, reciterSlug };
+  loadReciters();
 
   window.fetch = async function(input, opts){
     const u = (typeof input==='string') ? input : (input && input.url) || '';
@@ -624,14 +904,28 @@
     // ---- Listen (Husary): timings bundled for all suras; audio bundled for 8,
     //      downloaded on demand for the rest. ----
     if(u.indexOf('/reference_audio_status')>=0){
-      return J({cached: husaryReady(curSura())}); }
+      // Per-ayah now that audio can be fetched a page at a time rather than
+      // only whole surahs.
+      const sa=+((u.match(/aya=(\d+)/)||[])[1])||0;
+      if(!sa) return J({cached: husaryReady(curSura())});
+      const miss=await missingAyat(curSura(),[sa]);
+      return J({cached: miss.length===0}); }
     if(u.indexOf('/reference_audio')>=0){
       const aya=+((u.match(/aya=(\d+)/)||[])[1]); const s=curSura();
       let segs=null;
-      try{ const tj=await (await realFetch('audio/husary_timings/'+pad3(s)+'.json')).json();
+      // Per-reciter timings; Husary keeps its original path so the bundled
+      // files (audio/husary_timings/) stay valid without being duplicated.
+      const tpath = reciterSlug()==='husary'
+        ? 'audio/husary_timings/'+pad3(s)+'.json'
+        : 'audio/timings/'+reciterSlug()+'/'+pad3(s)+'.json';
+      try{ const tj=await (await realFetch(tpath)).json();
            segs=tj[String(aya)]; }catch(e){}
       if(!segs) return J({error:'no timing for this ayah'});
-      if(!husaryReady(s)) return J({error:'not downloaded'});
+      // Per-AYAH check. The old whole-surah flag broke "this page only"
+      // downloads: the files were on disk but playback still said "not
+      // downloaded" because the surah wasn't complete.
+      const miss=await missingAyat(s,[aya]);
+      if(miss.length) return J({error:'not downloaded'});
       return J({audio_url: await husaryAudioUrl(s,aya), segments:segs}); }
     if(/\/(word_audio|word_audio_list)/.test(u))
       return J({error:'not available in this build yet'});
@@ -847,6 +1141,23 @@ function paint(st){
   LAST_ERRS=(st.errors||[]).slice().reverse();
   repaintErrors();
   flashJoinHints(LAST_ERRS);
+  updateMistakeAlert(st.n_errors||0);
+}
+
+// ---- Mistakes button alert -------------------------------------------------
+// Pulses while mistakes are outstanding. Cleared by fixing them (count drops
+// to zero) or by opening the panel. A NEW mistake after that starts it again.
+let MIST_SEEN=false;      // user has opened the panel since the last new error
+let MIST_LAST=0;          // error count at the previous paint
+function updateMistakeAlert(n){
+  const btn=$('panel'); if(!btn) return;
+  if(n>MIST_LAST) MIST_SEEN=false;      // a fresh mistake demands attention again
+  MIST_LAST=n;
+  btn.classList.toggle('alert', n>0 && !MIST_SEEN);
+}
+function ackMistakes(){
+  MIST_SEEN=true;
+  const btn=$('panel'); if(btn) btn.classList.remove('alert');
 }
 
 // Flash the join arrows around any MISPRONOUNCED word that is fused with a
@@ -1062,6 +1373,10 @@ function setLang(l){
   document.querySelectorAll('.langtog button').forEach(b=>
     b.classList.toggle('on', b.dataset.l===LANG));
   if(typeof repaintErrors==='function') repaintErrors();
+  // Settings labels/descriptions follow the same toggle while it is open.
+  const sb=document.getElementById('setBack');
+  if(sb && sb.classList.contains('show') && typeof buildSettings==='function')
+    buildSettings();
 }
 document.addEventListener('click',ev=>{
   const b=ev.target.closest('.langtog button');
@@ -1130,6 +1445,7 @@ function hideTip(){$('tip').classList.remove('show');}
 // drag can cross ayah boundaries.
 const SEL={dragging:false,anchor:null,head:null,busy:false};
 const REF_AUDIO={audio:null,cache:{},stopTimer:null,playing:false};
+window.REF_AUDIO=REF_AUDIO;   // the shim clears .cache when the reciter changes
 
 function selKey(el){                        // -> order position, or null
   const k=el.dataset.k;
@@ -1193,7 +1509,11 @@ function stopReferenceAudio(){
 async function getReferenceAudio(aya){
   // Cache key MUST include the surah — otherwise ayah 1 of one surah returns
   // ayah 1 of a previously-played surah (e.g. Al-Falaq audio for An-Nas).
-  const key=(+$('sura').value)+':'+aya;
+  // Cache key MUST also include the reciter — otherwise switching reciter
+  // replays the previously cached voice for that ayah.
+  const rec=(window.MuqriAudio&&window.MuqriAudio.reciterSlug)
+              ? window.MuqriAudio.reciterSlug() : 'husary';
+  const key=rec+'|'+(+$('sura').value)+':'+aya;
   if(REF_AUDIO.cache[key]) return REF_AUDIO.cache[key];
   const response=await fetch('/reference_audio?aya='+encodeURIComponent(aya));
   const data=await response.json();
@@ -1244,6 +1564,140 @@ async function updateReferenceAvailability(){
   }
 }
 
+// ---- Settings screen -------------------------------------------------------
+// Each control carries a plain-language note: a wrong setting here makes the
+// app feel broken, so the user needs to know what they are moving and why.
+const SET_SPEC=[
+  {grp:{ar:'دقّة التقييم',en:'Judging strictness'}},
+  {k:'passRate',min:0.10,max:0.50,step:0.01,pct:true,
+   ar:'تسامح الحروف', en:'Letter tolerance',
+   dAr:'نسبة الأصوات التي يُسمح بخطئها في الكلمة قبل اعتبارها خاطئة. أقل = أصرم. ابدأ من هنا إذا كان التقييم متساهلًا أو متشدّدًا.',
+   dEn:'How much of a word may be wrong before it fails. Lower = stricter. Start here if judging feels too soft or too harsh.'},
+  {k:'harakaDrop',min:1,max:5,step:1,
+   ar:'الحركات المحذوفة المسموحة', en:'Dropped vowels allowed',
+   dAr:'كم حركة يمكن ابتلاعها قبل اعتبار الكلمة خاطئة. اخفضها إذا كان التطبيق يقبل التلاوة المُبهمة.',
+   dEn:'How many harakat you can swallow before the word fails. Lower it if slurred recitation still passes.'},
+  {k:'maddLimit',min:1,max:4,step:1,
+   ar:'تسامح المدّ', en:'Madd tolerance',
+   dAr:'عدد أخطاء المدّ المسموح بها. ١ = أي خطأ في المدّ يُفشل الكلمة، وهو الأصرم.',
+   dEn:'Madd length errors tolerated. 1 = any madd error fails the word (strictest).'},
+  {k:'strictVowel',bool:true,
+   ar:'تشدّد في الحركات', en:'Strict vowel substitution',
+   dAr:'إفشال الكلمة عند نطق حركة مكان أخرى (ضمة بدل كسرة). أطفئه إن كنت تتعلّم وتريد تساهلًا.',
+   dEn:'Fail a word for any wrong haraka (damma for kasra). Turn off for a gentler ride while learning.'},
+  {grp:{ar:'الميكروفون والتسجيل',en:'Microphone & capture'}},
+  {k:'micThr',min:0.004,max:0.030,step:0.001,dec:3,
+   ar:'حساسية الميكروفون', en:'Mic sensitivity',
+   dAr:'ما دون هذا المستوى يُعدّ صمتًا ويُحذف. اخفضه إن كان صوتك خافتًا ولا يُلتقط، وارفعه إن كانت ضوضاء الغرفة تُحسب كلامًا.',
+   dEn:'Below this is treated as silence and trimmed. Lower it if quiet recitation is missed; raise it if room noise is picked up as speech.'},
+  {k:'pauseMs',min:250,max:1200,step:50,unit:' ms',
+   ar:'مدّة السكوت قبل الفحص', en:'Pause before checking',
+   dAr:'طول الصمت الذي ينهي العبارة ويبدأ التقييم. زِدها إن كنت تقرأ متمهّلًا وتُقطع عليك.',
+   dEn:'Silence that ends a phrase and triggers judging. Increase it if you recite slowly and get cut off.'},
+  {k:'minSpeech',min:0.15,max:1.0,step:0.05,unit:' s',
+   ar:'أقصر مدّة تُقبل', en:'Minimum speech length',
+   dAr:'التسجيلات الأقصر من ذلك تُتجاهل تمامًا. ارفعها إن كانت الأصوات العابرة تُفحص.',
+   dEn:'Captures shorter than this are ignored. Raise it if stray sounds get judged.'},
+  {k:'leadIn',min:0.10,max:1.0,step:0.05,unit:' s',
+   ar:'ما يُحفظ قبل بدء الصوت', en:'Lead-in kept',
+   dAr:'مقدار الصوت المحفوظ قبل رصد بداية الكلام، حتى لا يُقتطع أول حرف. زِدها إن ضاع أول حرف من الكلمة.',
+   dEn:'Audio kept from before speech is detected, so the first letter is not clipped. Raise it if the first letter goes missing.'},
+  {grp:{ar:'الوضع المباشر',en:'Live mode'}},
+  {k:'slack',min:4,max:30,step:1,
+   ar:'مرونة المطابقة', en:'Alignment slack',
+   dAr:'كم يتقدّم المُطابِق أمام موضعك المتوقّع. أعلى = يتحمّل القفز، أقل = يلزمك بموضعك.',
+   dEn:'How far ahead of your expected position the matcher may look. Higher tolerates skipping; lower keeps you to your place.'}
+];
+
+function setFmt(s,v){
+  if(s.bool) return v?'✓':'—';
+  if(s.pct)  return Math.round(v*100)+'%';
+  if(s.dec)  return Number(v).toFixed(s.dec);
+  return (Math.round(v*100)/100)+(s.unit||'');
+}
+function buildSettings(){
+  const box=$('setBody'); if(!box) return;
+  box.innerHTML=SET_SPEC.map(s=>{
+    if(s.grp) return `<div class="setgrp">${EN()?s.grp.en:s.grp.ar}</div>`;
+    const v=SET[s.k], name=EN()?s.en:s.ar, desc=EN()?s.dEn:s.dAr;
+    if(s.bool)
+      return `<div class="setrow toggle"><label class="lbl">
+        <span>${name}</span>
+        <input type="checkbox" data-k="${s.k}"${v?' checked':''}></label>
+        <div class="desc">${desc}</div></div>`;
+    return `<div class="setrow"><div class="lbl"><span>${name}</span>
+      <span class="val" id="v_${s.k}">${setFmt(s,v)}</span></div>
+      <div class="desc">${desc}</div>
+      <input type="range" data-k="${s.k}" min="${s.min}" max="${s.max}"
+             step="${s.step}" value="${v}"></div>`;
+  }).join('');
+  box.querySelectorAll('input[type=range]').forEach(inp=>{
+    inp.oninput=()=>{
+      const k=inp.dataset.k, s=SET_SPEC.find(x=>x.k===k);
+      SET[k]=parseFloat(inp.value);
+      const out=document.getElementById('v_'+k); if(out) out.textContent=setFmt(s,SET[k]);
+    };
+  });
+  box.querySelectorAll('input[type=checkbox]').forEach(inp=>{
+    inp.onchange=()=>{ SET[inp.dataset.k]=inp.checked; };
+  });
+}
+let SET_NOTE_SHOWN=false;
+function openSettings(){
+  buildSettings();
+  $('setBack').classList.add('show');
+  if(!SET_NOTE_SHOWN){         // the hardware reminder, once per session
+    SET_NOTE_SHOWN=true;
+    $('setNoteBack').classList.add('show');
+  }
+}
+function closeSheet(el){
+  el.classList.add('fading');
+  setTimeout(()=>el.classList.remove('show','fading'),400);
+}
+
+// First-launch note. Dismissed for good only if the user ticks the box, so a
+// plain "OK" shows it again next launch.
+function showStartupNote(){
+  let hidden=false;
+  try{ hidden=localStorage.getItem('muqri_note_hidden')==='1'; }catch(e){}
+  if(hidden) return;
+  const back=$('noteBack'); if(!back) return;
+  $('noteOk').onclick=()=>{
+    try{ if($('noteHide').checked) localStorage.setItem('muqri_note_hidden','1'); }catch(e){}
+    back.classList.add('fading');
+    setTimeout(()=>back.classList.remove('show','fading'),400);
+  };
+  back.classList.add('show');
+}
+
+// Ask how much to download. Resolves 'page' | 'surah' | null (cancelled).
+function askDownloadScope(){
+  return new Promise(resolve=>{
+    const back=$('askBack');
+    const name=(document.getElementById('reciter')||{}).selectedOptions;
+    const who=(name&&name[0])?name[0].textContent:'';
+    $('askBody').textContent = EN()
+      ? `This reciter's audio for this surah isn't on your device yet. A whole surah can be large (Al-Baqarah is ~90 MB), so you can start with just this page. ${who}`
+      : `تلاوة هذا القارئ لهذه السورة غير مُنزّلة بعد. السورة كاملة قد تكون كبيرة (البقرة نحو ٩٠ ميجابايت)، ويمكنك الاكتفاء بهذه الصفحة. ${who}`;
+    // Keep an invisible full-screen blocker up for a moment after the choice:
+    // otherwise the same tap lands on the mushaf underneath and clears the
+    // selection, which aborted the download flow entirely.
+    const done=v=>{
+      $('askPage').onclick=$('askSurah').onclick=$('askCancel').onclick=null;
+      back.onclick=null;
+      back.classList.add('fading');
+      setTimeout(()=>back.classList.remove('show','fading'),400);
+      resolve(v);
+    };
+    $('askPage').onclick =()=>done('page');
+    $('askSurah').onclick=()=>done('surah');
+    $('askCancel').onclick=()=>done(null);
+    back.onclick=e=>{ if(e.target===back) done(null); };
+    back.classList.add('show');
+  });
+}
+
 async function playSelection(){
   if(!selActive()) return;
   if(REF_AUDIO.playing){ stopReferenceAudio(); startLoop(); return; }
@@ -1255,22 +1709,51 @@ async function playSelection(){
   // at a time by slicing the per-surah concatenated file via its timing map.
   if(S.pronMode) return playWordByWord(sig);
 
-  // Husary (Tajweed): download this surah's recitation on first use, then play.
+  // Reference recitation: fetch what's missing for the chosen reciter, asking
+  // first whether to grab just this page or the whole surah — a full surah of
+  // Al-Baqarah is ~90 MB, which is not something to start behind the user's back.
   const play=$('selPlay');
   const hsura=+$('sura').value;
-  if(window.MuqriAudio && !window.MuqriAudio.husaryReady(hsura)){
-    play.disabled=true; play.textContent='تنزيل… · Downloading';
-    let cnt=0; try{ cnt=(await fetch('/sura_info/'+hsura).then(r=>r.json())).ayat||0; }catch(e){}
-    setBar('think','تنزيل تلاوة الحصري… · downloading 0/'+cnt);
-    const ok=await window.MuqriAudio.ensureHusary(hsura,cnt,
-      (d,t)=>setBar('think','تنزيل الحصري · '+d+'/'+t));
-    if(selSig()!==sig) return;
-    if(!ok){ setBar('','تعذّر التنزيل · download failed (check internet)');
-             play.disabled=false; play.textContent='▶ استمع · Listen'; return; }
+  if(window.MuqriAudio){
+    const restore=()=>{ play.disabled=false; play.textContent='▶ استمع · Listen'; };
+    try{
+      const pageAyat=(S.page&&S.page.ayat)?S.page.ayat.map(a=>a.aya):[];
+      const needed=[...new Set(spans.map(sp=>sp.aya))];
+      const missing=await window.MuqriAudio.missingAyat(hsura,needed);
+      console.log('MUQRI listen: needed',JSON.stringify(needed),'missing',JSON.stringify(missing));
+      if(missing.length){
+        const scope=await askDownloadScope();
+        console.log('MUQRI listen: scope',scope);
+        if(!scope){ restore(); return; }
+        let list;
+        if(scope==='surah'){
+          let cnt=0;
+          try{ cnt=(await fetch('/sura_info/'+hsura).then(r=>r.json())).ayat||0; }catch(e){}
+          list=cnt?Array.from({length:cnt},(_,i)=>i+1):(pageAyat.length?pageAyat:needed);
+        }else{
+          list=pageAyat.length?pageAyat:needed;
+        }
+        play.disabled=true; play.textContent='تنزيل… · Downloading';
+        const ok=await window.MuqriAudio.ensureAyat(hsura,list,(d,t)=>{
+          play.textContent=T('تنزيل ','Downloading ')+d+'/'+t;
+          setBar('think',T('تنزيل التلاوة · ','Downloading recitation · ')+d+'/'+t);
+        });
+        console.log('MUQRI listen: ensureAyat ->',ok,'sigChanged',selSig()!==sig);
+        restore();
+        if(!ok){ showTip(T('تعذّر التنزيل · تحقّق من الإنترنت',
+                          'Download failed — check your connection'),4000); return; }
+        if(selSig()!==sig) return;      // user moved on; button already restored
+      }
+    }catch(err){
+      console.log('MUQRI listen: ERROR',(err&&err.message)||String(err));
+      restore();
+      showTip(T('تعذّر تشغيل التلاوة','Could not start the recitation'),4000);
+      return;
+    }
   }
   // play each span's slice in order, one after another.
   play.disabled=true;play.textContent='تحميل… · Loading';
-  setBar('think','جاري تحميل تلاوة الحصري…');
+  setBar('think',T('جارٍ تحميل التلاوة…','Loading the recitation…'));
   REF_AUDIO.playing=true;
   let si=0;
   const finishAll=()=>{
@@ -1313,8 +1796,9 @@ async function playSelection(){
       },40);
     }catch(err){
       stopReferenceAudio();
-      setBar('', navigator.onLine ? 'تعذر تشغيل تلاوة الحصري'
-                                  : 'اتصل بالإنترنت لتحميل التلاوة');
+      console.log('MUQRI play FAIL',(err&&err.message)||String(err));
+      setBar('', navigator.onLine ? T('تعذّر تشغيل التلاوة','Could not play the recitation')
+                                  : T('اتصل بالإنترنت لتحميل التلاوة','Connect to the internet to download'));
       updateReferenceAvailability();
     }
   };
@@ -1678,13 +2162,13 @@ async function startLoop(){
     if(rms>=0.013){spoke=true;quiet=0;}
     else if(spoke){
       quiet+=ms;
-      if(quiet>450){
+      if(quiet>SET.pauseMs){
         const parts=LOOP.buf;LOOP.buf=[];spoke=false;quiet=0;
         submitAttempt(parts,sr);
       }
     }
     // never let the buffer grow without bound while silent
-    if(!spoke&&LOOP.buf.length>Math.ceil(sr*0.4/4096)) LOOP.buf.shift();
+    if(!spoke&&LOOP.buf.length>Math.ceil(sr*SET.leadIn/4096)) LOOP.buf.shift();
     if(LOOP.buf.reduce((n,b)=>n+b.length,0)>sr*15){
       const parts=LOOP.buf;LOOP.buf=[];spoke=false;quiet=0;
       submitAttempt(parts,sr);
@@ -1695,7 +2179,7 @@ async function startLoop(){
 
 async function submitAttempt(parts,sr){
   const tot=parts.reduce((n,b)=>n+b.length,0);
-  if(tot<sr*0.3||LOOP.busy||!selActive()) return;
+  if(tot<sr*SET.minSpeech||LOOP.busy||!selActive()) return;
   LOOP.busy=true;LOOP.attempts++;
   setBar('think',T('يفحص…','checking…'),LOOP.attempts);
 
@@ -1905,12 +2389,88 @@ function toggleSide(force){
   const open = (force===undefined) ? !$('side').classList.contains('open') : force;
   $('side').classList.toggle('open',open);
   $('sideBackdrop').classList.toggle('show',open);
+  if(open) ackMistakes();     // seeing the list counts as acknowledging it
 }
 $('panel').onclick=()=>toggleSide();
 $('sideClose').onclick=()=>toggleSide(false);
 $('sideBackdrop').onclick=()=>toggleSide(false);   // tap outside the panel closes it
 
 // Verse text size (persisted).
+// ---- Custom page scrollbar ------------------------------------------------
+// Mirrors .wrap's scroll state onto an overlay track pinned to the right edge,
+// with a round handle big enough to grab with a thumb.
+(function(){
+  const bar=document.getElementById('pscroll'), th=document.getElementById('pthumb');
+  const wrap=document.querySelector('.wrap');
+  if(!bar||!th||!wrap) return;
+  let drag=null;
+
+  function layout(){
+    const r=wrap.getBoundingClientRect();
+    const range=wrap.scrollHeight-wrap.clientHeight;
+    if(range<8){ bar.classList.remove('show'); return; }
+    bar.classList.add('show');
+    bar.style.top=(r.top+4)+'px';
+    bar.style.height=(r.height-8)+'px';
+    bar.style.right='2px';
+    const trackH=r.height-8;
+    const h=Math.max(44,Math.round(trackH*wrap.clientHeight/wrap.scrollHeight));
+    const t=Math.round((trackH-h)*(wrap.scrollTop/range));
+    th.style.height=h+'px';
+    th.style.top=t+'px';
+  }
+
+  function seek(clientY){
+    const r=bar.getBoundingClientRect();
+    const h=th.offsetHeight;
+    const trackH=r.height-h;
+    if(trackH<=0) return;
+    let p=(clientY-r.top-drag.grab)/trackH;
+    p=Math.max(0,Math.min(1,p));
+    wrap.scrollTop=p*(wrap.scrollHeight-wrap.clientHeight);
+  }
+
+  th.addEventListener('pointerdown',e=>{
+    const tr=th.getBoundingClientRect();
+    drag={grab:e.clientY-tr.top};
+    th.classList.add('drag');
+    th.setPointerCapture(e.pointerId);
+    e.preventDefault(); e.stopPropagation();
+  });
+  th.addEventListener('pointermove',e=>{ if(drag){ seek(e.clientY); e.preventDefault(); } });
+  const end=e=>{ if(!drag) return; drag=null; th.classList.remove('drag');
+                 try{ th.releasePointerCapture(e.pointerId); }catch(_){} };
+  th.addEventListener('pointerup',end);
+  th.addEventListener('pointercancel',end);
+  // tap anywhere on the track jumps there
+  bar.addEventListener('pointerdown',e=>{
+    if(e.target===th) return;
+    drag={grab:th.offsetHeight/2}; seek(e.clientY); drag=null;
+  });
+
+  wrap.addEventListener('scroll',layout,{passive:true});
+  window.addEventListener('resize',layout);
+  new MutationObserver(()=>setTimeout(layout,60))
+      .observe(document.getElementById('page')||wrap,{childList:true,subtree:true});
+  setTimeout(layout,300);
+  window.relayoutScrollbar=layout;
+})();
+
+showStartupNote();
+
+$('settingsBtn').onclick=()=>openSettings();
+$('setNoteOk').onclick=()=>closeSheet($('setNoteBack'));
+$('setClose').onclick=()=>{ loadSettings(); closeSheet($('setBack')); };  // discard
+$('setSave').onclick=()=>{
+  saveSettings();
+  closeSheet($('setBack'));
+  showTip(T('تم حفظ الإعدادات','Settings saved'),2000);
+};
+$('setReset').onclick=()=>{
+  resetSettings(); buildSettings();
+  showTip(T('استُعيدت القيم الافتراضية','Defaults restored'),2000);
+};
+
 S.vs=parseFloat(localStorage.getItem('vs'))||1;
 function applyVs(){document.documentElement.style.setProperty('--vs',S.vs);}
 function bumpVs(d){

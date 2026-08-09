@@ -6,7 +6,21 @@
 
   const HARAKAT = new Set("ًٌٍَُِّْٰ".split(""));
   const MADD    = new Set("اۦۥيو".split(""));
-  const PASS_RATE = 0.34;
+  // Judging strictness. Defaults are the shipped values; the Settings screen
+  // overrides them via setConfig() and persists the result.
+  const DEFAULTS = {
+    passRate: 0.25,     // share of a word's phonemes allowed wrong (shape)
+    harakaDrop: 2,      // dropped harakat tolerated before a vowel error
+    maddLimit: 1,       // madd length errors tolerated (1 = any madd error fails)
+    strictVowel: true,  // any substituted haraka fails the word outright
+    slack: 12           // live-mode alignment look-ahead
+  };
+  const CFG = Object.assign({}, DEFAULTS);
+  function setConfig(c) {
+    for (const k in DEFAULTS) if (c && c[k] !== undefined && c[k] !== null) CFG[k] = c[k];
+  }
+  function getConfig() { return Object.assign({}, CFG); }
+  const PASS_RATE = DEFAULTS.passRate;   // kept for the exported constant
 
   let VOCAB = null;                 // id -> phoneme symbol
   function setVocab(v) { VOCAB = v; }
@@ -92,7 +106,7 @@
       const pos = a + ii;
       for (const w of ownersOf(spans, pos)) {
         if (w < wFrom || w > wTo) continue;
-        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0 });
+        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0 });
         if (op === "match") { t.ok++; }
         else {
           t.bad++;
@@ -101,6 +115,9 @@
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
+          // Dropped/added harakat are real vowel errors too — previously only
+          // substitutions counted, so slurring vowels away went unnoticed.
+          if ((op === "delete" || op === "insert") && (HARAKAT.has(e) || HARAKAT.has(g))) t.hdrop++;
           if ((op === "delete" || op === "insert") && (MADD.has(e) || MADD.has(g))) t.madd++;
         }
       }
@@ -108,11 +125,20 @@
     const results = [];
     for (let w = wFrom; w <= wTo; w++) {
       const t = tally[w];
-      if (!t || (t.ok + t.bad) < 2) { results.push({ word_idx: w, status: "unknown" }); continue; }
+      // The user explicitly selected these words and recited them. If nothing
+      // aligned to a word, that is a failed attempt — NOT "no information".
+      // Returning "unknown" here let a stale green survive a bad recitation.
+      if (!t || (t.ok + t.bad) === 0) {
+        results.push({ word_idx: w, status: "bad", kind: "missing",
+                       expected: phonemes.slice(spans[w][0], spans[w][1]).slice(0, 14),
+                       heard: "" });
+        continue;
+      }
       const rate = t.bad / (t.ok + t.bad);
-      const bad = rate > PASS_RATE || t.vowel || t.madd >= 1;
+      const vowelBad = (CFG.strictVowel && t.vowel) || t.hdrop >= CFG.harakaDrop;
+      const bad = rate > CFG.passRate || vowelBad || t.madd >= CFG.maddLimit;
       let k = "ok";
-      if (bad) k = rate > PASS_RATE ? "shape" : (t.vowel ? "vowel" : "madd");
+      if (bad) k = rate > CFG.passRate ? "shape" : (vowelBad ? "vowel" : "madd");
       results.push({ word_idx: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
     }
@@ -124,7 +150,7 @@
   // alignment fully passed, and report how far we consumed so the next phrase
   // resumes there. `spans` are page-absolute [a,b] per word.
   function judgeLive(phon, spans, heard, fromPos) {
-    const slack = 12;
+    const slack = CFG.slack;
     const to = Math.min(phon.length, fromPos + heard.length + slack);
     const target = phon.slice(fromPos, to);
     const ops = editOps(target, heard);
@@ -134,7 +160,7 @@
       const pos = fromPos + ii;
       if (op === "match") lastMatchAbs = Math.max(lastMatchAbs, pos + 1);
       for (const w of ownersOf(spans, pos)) {
-        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0 });
+        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0 });
         if (op === "match") { t.ok++; }
         else {
           t.bad++;
@@ -143,6 +169,9 @@
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
+          // Dropped/added harakat are real vowel errors too — previously only
+          // substitutions counted, so slurring vowels away went unnoticed.
+          if ((op === "delete" || op === "insert") && (HARAKAT.has(e) || HARAKAT.has(g))) t.hdrop++;
           if ((op === "delete" || op === "insert") && (MADD.has(e) || MADD.has(g))) t.madd++;
         }
       }
@@ -156,9 +185,10 @@
       const t = tally[w];
       if (!t || (t.ok + t.bad) < 2) { consumed = b; continue; }
       const rate = t.bad / (t.ok + t.bad);
-      const bad = rate > PASS_RATE || t.vowel || t.madd >= 1;
+      const vowelBad = (CFG.strictVowel && t.vowel) || t.hdrop >= CFG.harakaDrop;
+      const bad = rate > CFG.passRate || vowelBad || t.madd >= CFG.maddLimit;
       let k = "ok";
-      if (bad) k = rate > PASS_RATE ? "shape" : (t.vowel ? "vowel" : "madd");
+      if (bad) k = rate > CFG.passRate ? "shape" : (vowelBad ? "vowel" : "madd");
       results.push({ word: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
       consumed = b;
@@ -200,7 +230,7 @@
     const tally = {};
     for (const [op, ii, jj] of ops) {
       for (const w of ownersOf(spans, ii)) {
-        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0 });
+        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0 });
         if (op === "match") { t.ok++; }
         else {
           t.bad++;
@@ -209,6 +239,9 @@
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
+          // Dropped/added harakat are real vowel errors too — previously only
+          // substitutions counted, so slurring vowels away went unnoticed.
+          if ((op === "delete" || op === "insert") && (HARAKAT.has(e) || HARAKAT.has(g))) t.hdrop++;
           if ((op === "delete" || op === "insert") && (MADD.has(e) || MADD.has(g))) t.madd++;
         }
       }
@@ -220,9 +253,10 @@
       const t = tally[w];
       if (!t || (t.ok + t.bad) < 2) continue;
       const rate = t.bad / (t.ok + t.bad);
-      const bad = rate > PASS_RATE || t.vowel || t.madd >= 1;
+      const vowelBad = (CFG.strictVowel && t.vowel) || t.hdrop >= CFG.harakaDrop;
+      const bad = rate > CFG.passRate || vowelBad || t.madd >= CFG.maddLimit;
       let k = "ok";
-      if (bad) k = rate > PASS_RATE ? "shape" : (t.vowel ? "vowel" : "madd");
+      if (bad) k = rate > CFG.passRate ? "shape" : (vowelBad ? "vowel" : "madd");
       results.push({ word: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
     }
@@ -230,5 +264,5 @@
   }
   function pheq(phon, heard, i, j) { return phon[i - 1] === heard[j - 1]; }
 
-  global.MuqriEngine = { setVocab, decodePhonemes, phonemesFromIds, editOps, ownersOf, judgeSelection, judgeLive, judgePlacement, PASS_RATE };
+  global.MuqriEngine = { setConfig, getConfig, DEFAULTS, setVocab, decodePhonemes, phonemesFromIds, editOps, ownersOf, judgeSelection, judgeLive, judgePlacement, PASS_RATE };
 })(window);

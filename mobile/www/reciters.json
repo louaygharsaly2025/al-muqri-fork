@@ -1,0 +1,18 @@
+{
+  "default": "husary",
+  "reciters": [
+    { "slug": "husary",              "qul_id": 20, "ar": "محمود خليل الحصري",      "en": "Mahmoud Khalil Al-Husary" },
+    { "slug": "husaryMuallim",       "qul_id": 22, "ar": "الحصري — المعلّم",       "en": "Al-Husary — Mu'allim" },
+    { "slug": "husaryMujawwad",      "qul_id": 21, "ar": "الحصري — مجوّد",         "en": "Al-Husary — Mujawwad" },
+    { "slug": "alafasy",             "qul_id": 18, "ar": "مشاري راشد العفاسي",     "en": "Mishari Rashid al-Afasy" },
+    { "slug": "maherAlMuaiqly",      "qul_id": 13, "ar": "ماهر المعيقلي",          "en": "Maher al-Muaiqly" },
+    { "slug": "abdulBasitMurattal",  "qul_id": 15, "ar": "عبد الباسط — مرتّل",     "en": "AbdulBasit — Murattal" },
+    { "slug": "abdulBasitMujawwad",  "qul_id": 14, "ar": "عبد الباسط — مجوّد",     "en": "AbdulBasit — Mujawwad" },
+    { "slug": "minshawyMurattal",    "qul_id": 24, "ar": "المنشاوي — مرتّل",       "en": "Al-Minshawi — Murattal" },
+    { "slug": "ghamadi",             "qul_id": 19, "ar": "سعد الغامدي",            "en": "Saad al-Ghamdi" },
+    { "slug": "abuBakrAlShatri",     "qul_id": 17, "ar": "أبو بكر الشاطري",        "en": "Abu Bakr ash-Shatri" },
+    { "slug": "yasserAlDosari",      "qul_id": 26, "ar": "ياسر الدوسري",           "en": "Yasser al-Dosari" },
+    { "slug": "saudAlShuraim",       "qul_id": 25, "ar": "سعود الشريم",            "en": "Saud ash-Shuraim" },
+    { "slug": "khalifaAlTunaiji",    "qul_id": 23, "ar": "خليفة الطنيجي",          "en": "Khalifa al-Tunaiji" }
+  ]
+}
