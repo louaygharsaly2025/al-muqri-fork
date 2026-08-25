@@ -117,6 +117,23 @@ public class MuqriNativePlugin extends Plugin {
         return d;
     }
 
+    /** Version shown on the About screen. Read from the installed package so it
+     *  can never drift from build.gradle the way a hardcoded string would. */
+    @PluginMethod
+    public void appInfo(PluginCall call) {
+        JSObject r = new JSObject();
+        try {
+            android.content.pm.PackageInfo p = getContext().getPackageManager()
+                    .getPackageInfo(getContext().getPackageName(), 0);
+            long code = (android.os.Build.VERSION.SDK_INT >= 28)
+                    ? p.getLongVersionCode() : (long) p.versionCode;
+            r.put("version", p.versionName).put("build", code);
+        } catch (Exception e) {
+            r.put("version", "").put("build", 0);   // About just omits the line
+        }
+        call.resolve(r);
+    }
+
     /** Report the folder a reciter's downloaded mp3s live in (for convertFileSrc). */
     @PluginMethod
     public void getHusaryDir(PluginCall call) {

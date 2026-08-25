@@ -13,6 +13,7 @@
     harakaDrop: 2,      // dropped harakat tolerated before a vowel error
     maddLimit: 1,       // madd length errors tolerated (1 = any madd error fails)
     strictVowel: true,  // any substituted haraka fails the word outright
+    strictLetter: true, // any substituted LETTER fails the word outright
     slack: 12           // live-mode alignment look-ahead
   };
   const CFG = Object.assign({}, DEFAULTS);
@@ -98,16 +99,41 @@
   function judgeSelection(phonemes, spans, heard, wFrom, wTo) {
     wFrom = Math.max(0, Math.min(wFrom, spans.length - 1));
     wTo   = Math.max(wFrom, Math.min(wTo, spans.length - 1));
-    const a = spans[wFrom][0], b = spans[wTo][1];
+    // The stored phonemes are the CONNECTED form of the whole ayah: the
+    // phonetizer assumes the reciter began at word 0 and stopped on the last
+    // word. A selection begins and ends somewhere else, so its two edges need
+    // the treatment the phonetizer would have applied there. Without this a
+    // correctly recited single word fails on its edges alone.
+    let a = spans[wFrom][0];
+    const b = spans[wTo][1];
+    // (1) A span starts with the PREVIOUS word's final haraka, which the
+    //     reciter never utters when starting here. Drop it.
+    if (HARAKAT.has(phonemes[a]) && a < b) a++;
     const target = phonemes.slice(a, b);
     const ops = editOps(target, heard);
+    const lastI = target.length - 1;
     const tally = {};
     for (const [op, ii, jj] of ops) {
       const pos = a + ii;
+      // (2) Ibtidaa: starting here realises hamzat al-wasl, so a hamza or its
+      //     haraka at the very front of the recitation is correct, not extra.
+      // (3) Waqf: stopping here silences the final vowel and may lengthen the
+      //     madd before it, so haraka/madd differences on the last phoneme are
+      //     correct too. Only vowels and madd letters are forgiven — a wrong
+      //     consonant at either edge still fails.
+      let forgiven = false;
+      if (op !== "match") {
+        const e = target[ii], g = heard[jj];
+        if (op === "insert" && ii <= 0 && (g === "ء" || HARAKAT.has(g)))
+          forgiven = true;
+        else if (ii >= lastI && (HARAKAT.has(e) || MADD.has(e) ||
+                                 HARAKAT.has(g) || MADD.has(g)))
+          forgiven = true;
+      }
       for (const w of ownersOf(spans, pos)) {
         if (w < wFrom || w > wTo) continue;
-        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0 });
-        if (op === "match") { t.ok++; }
+        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
+        if (op === "match" || forgiven) { t.ok++; }
         else {
           t.bad++;
           const e = ii < target.length ? target[ii] : "";
@@ -115,6 +141,12 @@
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
+          // A swapped LETTER is a wrong letter, not a nuance. passRate alone
+          // cannot catch it: one error in a 5-phoneme word is 20%, under the
+          // 25% threshold, so a single wrong letter used to pass. Fail it
+          // outright, the way strictVowel already fails a swapped haraka.
+          if (op === "replace" && e && g && !HARAKAT.has(e) && !HARAKAT.has(g))
+            t.cons = true;
           // Dropped/added harakat are real vowel errors too — previously only
           // substitutions counted, so slurring vowels away went unnoticed.
           if ((op === "delete" || op === "insert") && (HARAKAT.has(e) || HARAKAT.has(g))) t.hdrop++;
@@ -136,9 +168,10 @@
       }
       const rate = t.bad / (t.ok + t.bad);
       const vowelBad = (CFG.strictVowel && t.vowel) || t.hdrop >= CFG.harakaDrop;
-      const bad = rate > CFG.passRate || vowelBad || t.madd >= CFG.maddLimit;
+      const letterBad = CFG.strictLetter && t.cons;
+      const bad = rate > CFG.passRate || vowelBad || letterBad || t.madd >= CFG.maddLimit;
       let k = "ok";
-      if (bad) k = rate > CFG.passRate ? "shape" : (vowelBad ? "vowel" : "madd");
+      if (bad) k = (letterBad || rate > CFG.passRate) ? "shape" : (vowelBad ? "vowel" : "madd");
       results.push({ word_idx: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
     }
@@ -160,7 +193,7 @@
       const pos = fromPos + ii;
       if (op === "match") lastMatchAbs = Math.max(lastMatchAbs, pos + 1);
       for (const w of ownersOf(spans, pos)) {
-        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0 });
+        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
         if (op === "match") { t.ok++; }
         else {
           t.bad++;
@@ -169,6 +202,12 @@
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
+          // A swapped LETTER is a wrong letter, not a nuance. passRate alone
+          // cannot catch it: one error in a 5-phoneme word is 20%, under the
+          // 25% threshold, so a single wrong letter used to pass. Fail it
+          // outright, the way strictVowel already fails a swapped haraka.
+          if (op === "replace" && e && g && !HARAKAT.has(e) && !HARAKAT.has(g))
+            t.cons = true;
           // Dropped/added harakat are real vowel errors too — previously only
           // substitutions counted, so slurring vowels away went unnoticed.
           if ((op === "delete" || op === "insert") && (HARAKAT.has(e) || HARAKAT.has(g))) t.hdrop++;
@@ -186,9 +225,10 @@
       if (!t || (t.ok + t.bad) < 2) { consumed = b; continue; }
       const rate = t.bad / (t.ok + t.bad);
       const vowelBad = (CFG.strictVowel && t.vowel) || t.hdrop >= CFG.harakaDrop;
-      const bad = rate > CFG.passRate || vowelBad || t.madd >= CFG.maddLimit;
+      const letterBad = CFG.strictLetter && t.cons;
+      const bad = rate > CFG.passRate || vowelBad || letterBad || t.madd >= CFG.maddLimit;
       let k = "ok";
-      if (bad) k = rate > CFG.passRate ? "shape" : (vowelBad ? "vowel" : "madd");
+      if (bad) k = (letterBad || rate > CFG.passRate) ? "shape" : (vowelBad ? "vowel" : "madd");
       results.push({ word: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
       consumed = b;
@@ -230,7 +270,7 @@
     const tally = {};
     for (const [op, ii, jj] of ops) {
       for (const w of ownersOf(spans, ii)) {
-        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0 });
+        const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
         if (op === "match") { t.ok++; }
         else {
           t.bad++;
@@ -239,6 +279,12 @@
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
+          // A swapped LETTER is a wrong letter, not a nuance. passRate alone
+          // cannot catch it: one error in a 5-phoneme word is 20%, under the
+          // 25% threshold, so a single wrong letter used to pass. Fail it
+          // outright, the way strictVowel already fails a swapped haraka.
+          if (op === "replace" && e && g && !HARAKAT.has(e) && !HARAKAT.has(g))
+            t.cons = true;
           // Dropped/added harakat are real vowel errors too — previously only
           // substitutions counted, so slurring vowels away went unnoticed.
           if ((op === "delete" || op === "insert") && (HARAKAT.has(e) || HARAKAT.has(g))) t.hdrop++;
@@ -254,9 +300,10 @@
       if (!t || (t.ok + t.bad) < 2) continue;
       const rate = t.bad / (t.ok + t.bad);
       const vowelBad = (CFG.strictVowel && t.vowel) || t.hdrop >= CFG.harakaDrop;
-      const bad = rate > CFG.passRate || vowelBad || t.madd >= CFG.maddLimit;
+      const letterBad = CFG.strictLetter && t.cons;
+      const bad = rate > CFG.passRate || vowelBad || letterBad || t.madd >= CFG.maddLimit;
       let k = "ok";
-      if (bad) k = rate > CFG.passRate ? "shape" : (vowelBad ? "vowel" : "madd");
+      if (bad) k = (letterBad || rate > CFG.passRate) ? "shape" : (vowelBad ? "vowel" : "madd");
       results.push({ word: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
     }

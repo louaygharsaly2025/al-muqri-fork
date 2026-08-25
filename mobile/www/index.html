@@ -224,6 +224,26 @@
   .setrow input[type=checkbox]{width:17px;height:17px;accent-color:var(--gold)}
   .setbtns{display:flex;gap:8px;margin-top:16px}
   .setbtns button{flex:1 1 0;margin:0}
+  /* ---- About sheet ----
+     Same scrolling shell as Settings. Sits above it (z-index) because it is
+     opened FROM Settings and would otherwise render underneath. */
+  .ask.about{max-width:420px;max-height:82vh;overflow-y:auto;text-align:start}
+  #aboutBack{z-index:140}
+  .ask.about .appname{font-family:'Amiri',Georgia,serif;font-size:22px;
+    color:var(--gold);margin:2px 0 0}
+  .ask.about .ver{font-family:system-ui,sans-serif;font-size:11.5px;
+    color:var(--muted);margin:2px 0 14px}
+  .abgrp{margin:16px 0 4px;font-family:system-ui,sans-serif;font-size:11px;
+    letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+  .abrow{margin:7px 0;font-family:system-ui,sans-serif;font-size:12px;
+    color:var(--ink);line-height:1.5}
+  .abrow .sub{display:block;font-size:11px;color:var(--muted);line-height:1.45}
+  .ask.about a{color:var(--gold);text-decoration:none;word-break:break-word}
+  .ask.about .disc{font-size:11.5px;color:var(--muted);line-height:1.55;
+    border-inline-start:2px solid var(--gold);padding-inline-start:9px;margin:14px 0 0}
+  /* About opens another screen rather than confirming an action, so it is
+     outlined gold instead of filled — visible without competing with Save. */
+  #aboutBtn{color:var(--gold);border-color:var(--gold);font-weight:700}
   /* ---- Custom page scrollbar ----
      The native bar renders on the LEFT under dir="rtl" and its thumb is too
      thin to grab on a phone, so it is hidden and replaced by this overlay:
@@ -509,6 +529,24 @@
       <button id="setReset">استعادة الافتراضي · Defaults</button>
       <button class="ghost" id="setClose">إغلاق · Close</button>
     </div>
+    <div class="setbtns">
+      <button id="aboutBtn">عن التطبيق · About</button>
+    </div>
+  </div>
+</div>
+
+<!-- About: version, credits and the sources every bundled asset came from.
+     Built from ABOUT_SPEC rather than written as markup, so it follows the
+     language toggle like the Settings sheet does. -->
+<div class="ask-back" id="aboutBack">
+  <div class="ask about">
+    <h4>عن التطبيق · About
+      <span class="langtog"><button data-l="ar">عربي</button><button data-l="en">EN</button></span>
+    </h4>
+    <div id="aboutBody"></div>
+    <div class="setbtns">
+      <button class="primary" id="aboutClose">إغلاق · Close</button>
+    </div>
   </div>
 </div>
 
@@ -574,7 +612,7 @@
    capture keys are read directly by trimSilence() and the recording loop. */
 var SET_DEFAULTS = {
   // judging (forwarded to MuqriEngine.setConfig)
-  passRate:0.25, harakaDrop:2, maddLimit:1, strictVowel:true, slack:12,
+  passRate:0.25, harakaDrop:2, maddLimit:1, strictVowel:true, strictLetter:true, slack:12,
   // capture (used here)
   micThr:0.012, pauseMs:450, minSpeech:0.30, leadIn:0.40
 };
@@ -1377,6 +1415,9 @@ function setLang(l){
   const sb=document.getElementById('setBack');
   if(sb && sb.classList.contains('show') && typeof buildSettings==='function')
     buildSettings();
+  const ab=$('aboutBack');
+  if(ab && ab.classList.contains('show') && typeof buildAbout==='function')
+    buildAbout();
 }
 document.addEventListener('click',ev=>{
   const b=ev.target.closest('.langtog button');
@@ -1585,6 +1626,10 @@ const SET_SPEC=[
    ar:'تشدّد في الحركات', en:'Strict vowel substitution',
    dAr:'إفشال الكلمة عند نطق حركة مكان أخرى (ضمة بدل كسرة). أطفئه إن كنت تتعلّم وتريد تساهلًا.',
    dEn:'Fail a word for any wrong haraka (damma for kasra). Turn off for a gentler ride while learning.'},
+  {k:'strictLetter',bool:true,
+   ar:'تشدّد في الحروف', en:'Strict letter substitution',
+   dAr:'إفشال الكلمة عند نطق حرف مكان آخر (كاف بدل راء). أطفئه إن كان الجهاز يخلط بين الحروف المتقاربة مثل ض وظ.',
+   dEn:'Fail a word for any wrong letter (kaf for ra). Turn it off if the model keeps confusing close letters such as ض and ظ.'},
   {grp:{ar:'الميكروفون والتسجيل',en:'Microphone & capture'}},
   {k:'micThr',min:0.004,max:0.030,step:0.001,dec:3,
    ar:'حساسية الميكروفون', en:'Mic sensitivity',
@@ -1654,6 +1699,99 @@ function openSettings(){
 function closeSheet(el){
   el.classList.add('fading');
   setTimeout(()=>el.classList.remove('show','fading'),400);
+}
+
+// ---- About screen ----------------------------------------------------------
+// Credits here are a licence condition for most of what the app bundles, not
+// decoration. Sources are listed exactly as README.md records them: naming the
+// wrong source is worse than naming none. If an asset is ever added, swapped or
+// dropped, this list and README.md have to move together.
+let APP_VER = null;                       // {version, build} from the package
+
+async function loadAppVer(){
+  if(APP_VER) return APP_VER;
+  try{
+    const p = window.Capacitor && window.Capacitor.Plugins
+           && window.Capacitor.Plugins.MuqriNative;
+    if(p && p.appInfo) APP_VER = await p.appInfo();
+  }catch(_){ }                            // no version line rather than a wrong one
+  return APP_VER;
+}
+
+const ABOUT_SPEC = [
+  {grp:{ar:'التطوير', en:'Development'}},
+  {ar:'تطوير: أحمد مزهر خلف', en:'Developed by Ahmed Khalaf (A.K.)'},
+  {ar:'للتواصل', en:'Contact', url:'mailto:ahmedkhalaf1@yahoo.com',
+   txt:'ahmedkhalaf1@yahoo.com'},
+  {ar:'على GitHub', en:'On GitHub', url:'https://github.com/nandxorandor',
+   txt:'github.com/nandxorandor'},
+  {ar:'شفرة التطبيق منشورة برخصة MIT.',
+   en:'The app’s own code is released under the MIT License.'},
+
+  {grp:{ar:'نصّ القرآن', en:'Qur’an text'}},
+  {ar:'مأخوذ من quran-transcript لعبد الله.',
+   en:'From quran-transcript by Abdullah.',
+   url:'https://github.com/obadx/quran-transcript', txt:'github.com/obadx/quran-transcript'},
+
+  {grp:{ar:'نموذج النطق', en:'Pronunciation model'}},
+  {ar:'quran-muaalem لعبد الله. يعمل كاملًا على جهازك دون إنترنت.',
+   en:'quran-muaalem by Abdullah. Runs entirely on your device, offline.',
+   url:'https://arxiv.org/abs/2509.00094', txt:'arXiv:2509.00094'},
+
+  {grp:{ar:'تلاوات', en:'Recitation audio'}},
+  {ar:'تلاوات القرّاء تُنزَّل عند الطلب من خدمة QUL / Tarteel.',
+   en:'Reciter audio is downloaded on demand from the QUL / Tarteel service.',
+   url:'https://qul.tarteel.ai', txt:'qul.tarteel.ai'},
+  {ar:'الصوت كلمة بكلمة (القراءة العادية): Quran Word-By-Word Audio Dataset '
+     +'(Muallim & Mujawwad) — رخصة Apache-2.0.',
+   en:'Word-by-word audio (Normal Reading): Quran Word-By-Word Audio Dataset '
+     +'(Muallim & Mujawwad) — Apache-2.0.',
+   url:'https://huggingface.co/datasets/zaibihassan/Quranic-Word-By-Word-Audio-Data',
+   txt:'huggingface.co/datasets/zaibihassan'},
+
+  {grp:{ar:'الخطوط', en:'Fonts'}},
+  {ar:'Amiri Quran من aliftype.', en:'Amiri Quran by aliftype.',
+   url:'https://github.com/aliftype/amiri', txt:'github.com/aliftype/amiri'},
+  {ar:'خط KFGQPC العثماني (حفص) — مجمع الملك فهد لطباعة المصحف الشريف.',
+   en:'KFGQPC Uthmanic Script HAFS — King Fahd Glorious Qur’an Printing Complex.'},
+
+  {grp:{ar:'الخصوصية', en:'Privacy'}},
+  {ar:'لا يجمع التطبيق أيّ بيانات ولا يرسلها. تلاوتك تُعالَج على جهازك ولا تغادره.',
+   en:'No data is collected or sent. Your recitation is processed on your device '
+     +'and never leaves it.'},
+  {ar:'سياسة الخصوصية', en:'Privacy policy',
+   url:'https://nandxorandor.github.io/al-muqri/privacy-policy.html',
+   txt:'nandxorandor.github.io/al-muqri'}
+];
+
+function buildAbout(){
+  const box=$('aboutBody'); if(!box) return;
+  const v=APP_VER, esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const ver = (v && v.version)
+    ? `<div class="ver">${T('الإصدار','Version')} ${esc(v.version)}`
+      + (v.build?` · ${T('بناء','build')} ${esc(v.build)}`:'') + `</div>`
+    : '';
+  box.innerHTML =
+    `<div class="appname">${T('المقرئ','Al-Muqri · المقرئ')}</div>`
+    + ver
+    + ABOUT_SPEC.map(r=>{
+        if(r.grp) return `<div class="abgrp">${EN()?r.grp.en:r.grp.ar}</div>`;
+        const line = EN()?r.en:r.ar;
+        const link = r.url
+          ? `<span class="sub"><a href="${r.url}" target="_blank" rel="noopener">${r.txt}</a></span>`
+          : '';
+        return `<div class="abrow">${line}${link}</div>`;
+      }).join('')
+    + `<div class="disc">${T(
+        'تحقّق من تلاوتك مع مُعلّمٍ مُتقن — فالتصحيح الآليّ عونٌ لا بديل.',
+        'Check your recitation with a qualified teacher — the automated '
+       +'feedback is an aid, not a substitute.')}</div>`;
+}
+
+async function openAbout(){
+  await loadAppVer();
+  buildAbout();
+  $('aboutBack').classList.add('show');
 }
 
 // First-launch note. Dismissed for good only if the user ticks the box, so a
@@ -2470,6 +2608,8 @@ $('setReset').onclick=()=>{
   resetSettings(); buildSettings();
   showTip(T('استُعيدت القيم الافتراضية','Defaults restored'),2000);
 };
+$('aboutBtn').onclick=()=>openAbout();
+$('aboutClose').onclick=()=>closeSheet($('aboutBack'));
 
 S.vs=parseFloat(localStorage.getItem('vs'))||1;
 function applyVs(){document.documentElement.style.setProperty('--vs',S.vs);}
