@@ -18,10 +18,10 @@ android {
         applicationId "com.almuqri.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // 6 was uploaded to Play (open testing) as the pre-16 KB build with ORT
-        // 1.19.2 and minSdk 22. Play reserves a version code permanently once
-        // uploaded, even if the release is discarded, so the fixed build is 7.
-        versionCode 7
+        // Each of 6 and 7 was uploaded to Play and then rejected for 16 KB page
+        // alignment, and Play reserves a version code permanently once uploaded
+        // even if the release is discarded. Hence 8.
+        versionCode 8
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
