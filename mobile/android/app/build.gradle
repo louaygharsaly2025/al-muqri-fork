@@ -18,9 +18,22 @@ android {
         applicationId "com.almuqri.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
+        // 6 was uploaded to Play (open testing) as the pre-16 KB build with ORT
+        // 1.19.2 and minSdk 22. Play reserves a version code permanently once
+        // uploaded, even if the release is discarded, so the fixed build is 7.
+        versionCode 7
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            // 64-bit only. Two reasons, and the first is the blocking one:
+            // ORT 1.22.0 ships libonnxruntime4j_jni.so 16 KB-aligned for
+            // arm64-v8a and x86_64 but still 4 KB-aligned for armeabi-v7a and
+            // x86. 16 KB pages are a 64-bit feature so those never mattered,
+            // but shipping them invites the Play check to trip over them.
+            // Second, a 687 MB install driving an 838 MB ONNX model was never
+            // going to run in a 32-bit address space anyway.
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -64,7 +77,11 @@ dependencies {
     implementation project(':capacitor-android')
     // Native ONNX Runtime: runs the recitation model on all CPU cores with
     // optimized int8 kernels (XNNPACK) -- far faster than single-thread WASM.
-    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.19.2'
+    // 16 KB page alignment (LOAD p_align 0x4000) is a hard Play requirement and
+    // ORT is the only native code here. 1.20.0 aligned libonnxruntime.so but NOT
+    // libonnxruntime4j_jni.so, and so did 1.21.0 — 1.22.0 is the first release
+    // where BOTH are aligned. Verify both .so files if this is ever changed.
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
     // Play Asset Delivery runtime (fetch the on-demand audio pack).
     implementation 'com.google.android.play:asset-delivery:2.2.2'
     testImplementation "junit:junit:$junitVersion"

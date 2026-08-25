@@ -1527,7 +1527,11 @@ function clearSel(){
 }
 
 function clearArrows(){
-  document.querySelectorAll('.link').forEach(e=>e.remove());
+  // NOT the flash hints: those are the "you should have joined these" cue shown
+  // after a mistake and own their own 3.2s lifetime (LINK_FLASH_T). drawSel()
+  // calls this on every tap and drag, so sweeping all .link elements deleted
+  // the flash the instant the user reached for the word that had just gone red.
+  document.querySelectorAll('.link:not(.flash)').forEach(e=>e.remove());
 }
 
 function ayahByNo(no){
