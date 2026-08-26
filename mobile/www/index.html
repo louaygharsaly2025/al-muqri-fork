@@ -152,17 +152,7 @@
   .w.sel-live{background:rgba(201,162,39,.4);box-shadow:0 0 0 2px var(--gold);
     color:var(--gold)}
   .mushaf{user-select:none;-webkit-user-select:none}
-  /* Compact strip above the mushaf: two arrows with the page label between
-     them. Deliberately small -- it sits over the text and must not compete
-     with it for attention. */
-  .pgfoot{display:flex;align-items:center;justify-content:center;gap:8px;
-    margin:0 0 8px;font-family:system-ui,sans-serif}
-  .pgfoot button{flex:0 0 auto;margin:0;padding:4px 14px;font-size:15px;
-    line-height:1.1;font-weight:700;color:var(--gold);border-color:var(--gold);
-    border-radius:8px}
-  .pgfoot button:disabled{color:var(--muted);border-color:var(--line);opacity:.4}
-  .pgfoot .here{flex:0 1 auto;color:var(--muted);font-size:11.5px;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
   .selbar{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));
     left:50%;transform:translateX(-50%);
     background:var(--panel2);border:1px solid var(--gold);border-radius:14px;
@@ -438,7 +428,7 @@
     /* Row 4: [ − ][ + ] on the left, [ ● ابدأ · Start ] on the right — Start is
        the primary action, so it gets the roomy row; Settings sits with the
        other secondary buttons on row 3. */
-    .go{order:9;flex:1 1 auto;padding:7px 10px;font-size:12.5px;font-weight:700}
+    .go{order:9;flex:1 1 auto;min-width:0;padding:7px 8px;font-size:12px;font-weight:700}
     .sizer{order:10;position:static;flex:0 0 auto;flex-direction:row;gap:5px;
       transform:none;align-self:center}
     /* Gold outline on the header controls (Start is already gold-filled, and
@@ -447,6 +437,17 @@
     header #settingsBtn{border-color:var(--gold)}
     .sizer button{width:22px;height:22px;font-size:13px;border-width:2px;padding:0;
       box-shadow:0 0 7px rgba(38,214,236,.45)}
+    /* Gold, not cyan: turning the page is not a zoom action. One bordered
+       pill so the arrows and the label read as a single control. */
+    .pgmini{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;
+      border:1px solid var(--gold);border-radius:999px;padding:1px 4px;
+      background:transparent}
+    .pgmini button{width:20px;height:20px;padding:0;margin:0;border:0;
+      background:transparent;color:var(--gold);font-size:11px;line-height:1;
+      box-shadow:none;border-radius:50%}
+    .pgmini button:disabled{color:var(--muted);opacity:.45}
+    .pgmini b{font-family:system-ui,sans-serif;font-size:10px;font-weight:700;
+      color:var(--gold);white-space:nowrap;padding:0 1px}
     .spacer{display:none}
     .meter,.badge,.audio-status{display:none!important}
     /* --- verse zone (the only scroller, gets the rest ~78%) --- */
@@ -495,6 +496,17 @@
   <div class="sizer">
     <button id="szPlus" title="تكبير الخط · Larger" aria-label="Larger">+</button>
     <button id="szMinus" title="تصغير الخط · Smaller" aria-label="Smaller">−</button>
+    <!-- Page turn lives beside the zoom circles: same row, always reachable
+         with the thumb. Reads as one control -- ◁ صفحة ▷ -- rather than two
+         bare arrows whose purpose a reviewer could not guess. In RTL ◁
+         advances and ▷ goes back, matching the way the reader's eye travels. -->
+    <span class="pgmini">
+      <button id="pgPrev2" title="الصفحة السابقة · Previous page"
+              aria-label="Previous page">▷</button>
+      <b id="pgHere">صفحة</b>
+      <button id="pgNext2" title="الصفحة التالية · Next page"
+              aria-label="Next page">◁</button>
+    </span>
   </div>
   <button id="settingsBtn" class="setbtn">إعدادات · Settings</button>
   <div class="spacer"></div>
@@ -512,12 +524,6 @@
   </div>
   <h3>الأخطاء · Mistakes</h3>
   <div id="errs"><div class="empty">لا شيء بعد</div></div>
-  <div class="note">
-    التحليل بالرسم الصوتي القرآني: الحركات والمدود وصفات الحروف.<br><br>
-    Phoneme-level analysis via the Quran Phonetic Script — vowels, madd
-    length as repeated symbols, and articulation attributes. Powered by
-    <b>quran-muaalem</b> (arXiv:2509.00094).
-  </div>
 </div>
 
 <!-- Custom page scrollbar (positioned over the right edge of .wrap by JS). -->
@@ -621,14 +627,6 @@
 
 <div class="wrap">
   <div class="setup" id="setup"></div>
-  <!-- Page navigation sits directly above the text, where the reader is
-       looking. The header arrows stay, but they are small targets in a
-       crowded bar and a reviewer did not find them at all. -->
-  <div class="pgfoot" id="pgFoot">
-    <button id="pgPrev2" aria-label="Previous page">‹</button>
-    <span class="here" id="pgHere"></span>
-    <button id="pgNext2" aria-label="Next page">›</button>
-  </div>
   <div class="mushaf" id="page">
     <div class="loading">جارٍ التحميل…</div>
   </div>
@@ -644,6 +642,7 @@
 var SET_DEFAULTS = {
   // judging (forwarded to MuqriEngine.setConfig)
   passRate:0.25, harakaDrop:2, maddLimit:1, strictVowel:true, strictLetter:true, slack:12,
+  anywhere:true,   // follow the reciter anywhere in the mushaf, not just this page
   // capture (used here)
   micThr:0.012, pauseMs:450, minSpeech:0.30, leadIn:0.40
 };
@@ -690,7 +689,7 @@ loadSettings();
 
   // ---- on-device inference: NATIVE ONNX runtime (Capacitor plugin) ----
   // Inference runs in Java on all CPU cores (XNNPACK int8); scoring stays here.
-  let NATIVE=null, engineReady=null, TARGET_AYAH={}, STATE={}, ERRORS=[];
+  let NATIVE=null, engineReady=null, TARGET_AYAH={}, STATE={}, ERRORS=[], MUSHAF=null;
   function nativePlugin(){
     return (window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.MuqriNative)||null;
   }
@@ -702,6 +701,12 @@ loadSettings();
       const t=await (await realFetch('quran_targets.json')).json();
       for(const key in t.pages){ const sura=key.split(':')[0];
         for(const a of t.pages[key].ayat) TARGET_AYAH[sura+':'+a.aya]=a; }
+      // Keep the page list too: "anywhere in the mushaf" needs every page's
+      // phonemes, not just the ayat of the page on screen.
+      MUSHAF = Object.keys(t.pages).map(key=>{
+        const [sura] = key.split(':');
+        return { key, sura:+sura, ayat:t.pages[key].ayat.map(a=>a.aya), phon:null };
+      });
       await NATIVE.load();                     // copy-once + mmap + build session
     })().catch(e=>{ engineReady=null; throw e; });  // don't cache a failed load
     return engineReady;
@@ -789,10 +794,10 @@ loadSettings();
 
   // ---- live (continuous) mode state ----
   let LIVE={sura:1, ayat:[], pos:0};
-  function buildLivePage(){
-    const s=LIVE.sura; let phon=''; const spans=[]; const meta=[];
-    for(const aya of LIVE.ayat){
-      const t=TARGET_AYAH[s+':'+aya]; if(!t) continue;
+  function buildPage(sura, ayat){
+    let phon=''; const spans=[]; const meta=[];
+    for(const aya of ayat){
+      const t=TARGET_AYAH[sura+':'+aya]; if(!t) continue;
       const base=phon.length; phon+=t.phonemes;
       for(let w=0;w<t.spans.length;w++){
         spans.push([base+t.spans[w][0], base+t.spans[w][1]]);
@@ -800,6 +805,64 @@ loadSettings();
       }
     }
     return {phon, spans, meta};
+  }
+  function buildLivePage(){ return buildPage(LIVE.sura, LIVE.ayat); }
+
+  // ---- "recite anywhere in the mushaf" -------------------------------------
+  // When the phrase is not on the page being displayed, find where in the whole
+  // mushaf it WAS recited. Scoring all 737 pages with the full alignment would
+  // cost far too much, so this is two-stage: exact substring seeds pick a
+  // handful of candidate pages, then those few are aligned properly.
+  // The seeds are taken from several places in the phrase because the model
+  // mishears letters; a phrase only needs ONE clean run of 7 to be found.
+  const SEED=7;
+  function seedsOf(heard){
+    const out=[]; if(heard.length<SEED) return out;
+    const step=Math.max(1, Math.floor((heard.length-SEED)/5));
+    for(let i=0;i+SEED<=heard.length;i+=step){
+      out.push(heard.substr(i,SEED));
+      if(out.length>=6) break;
+    }
+    return out;
+  }
+  function findInMushaf(heard){
+    if(!MUSHAF||heard.length<12) return null;
+    const seeds=seedsOf(heard); if(!seeds.length) return null;
+    const votes=new Map();
+    for(const pg of MUSHAF){
+      if(pg.phon===null) pg.phon=buildPage(pg.sura, pg.ayat).phon;   // lazy
+      let v=0;
+      for(const sd of seeds) if(pg.phon.indexOf(sd)>=0) v++;
+      if(v) votes.set(pg, v);
+    }
+    if(!votes.size) return null;
+    // Align the best-supported candidates. 20, not 8: a phrase that recurs
+    // across the mushaf spreads its seed votes thinly, and the page the reciter
+    // is actually on must not be squeezed out of the shortlist by pages that
+    // merely share a prefix.
+    const cands=[...votes.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20);
+    const hits=[];
+    for(const [pg,v] of cands){
+      const P=buildPage(pg.sura, pg.ayat);
+      const r=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
+      if(!r.results.length) continue;              // its own guards rejected it
+      hits.push({pg,P,r,votes:v,cost:r.cost});
+    }
+    if(!hits.length) return null;
+    hits.sort((a,b)=>a.cost-b.cost);
+    const best=hits[0];
+    // Several pages may fit equally well, because the Qur'an repeats whole
+    // verses -- "الله لا إله إلا هو الحي القيوم" opens both البقرة ٢٥٥ and
+    // آل عمران ٢. Refusing to choose was wrong: the reciter is plainly reading
+    // ONE of them, and the nearest to where he already is, is the honest guess.
+    const near=hits.filter(h=>h.cost-best.cost<0.08);
+    if(near.length>1){
+      const here=MUSHAF.findIndex(p=>p.sura===LIVE.sura&&p.ayat[0]===LIVE.ayat[0]);
+      const dist=h=>Math.abs(MUSHAF.indexOf(h.pg)-(here<0?0:here));
+      near.sort((a,b)=>dist(a)-dist(b));
+      return near[0];
+    }
+    return best;
   }
   async function onChunk(opts){
     await ensureEngine();
@@ -823,11 +886,24 @@ loadSettings();
     const snap=()=>J({state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
     if(!heard) return J({skipped:true, reason:'unclear',
        state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
-    const P=buildLivePage();
+    let P=buildLivePage();
     if(!P.spans.length) return snap();
     // Free placement: find where on the page this phrase was recited (any part,
     // any order) and judge those words — no forced forward progression.
-    const {results}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
+    let {results}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
+    let jump=null;
+    // Nothing on THIS page matched. The reciter may simply be somewhere else in
+    // the mushaf, so look for him there before giving up. Only when the page's
+    // own guards found no honest match -- a good match here always wins, so
+    // ordinary reciting never pays for the search.
+    if(!results.length && SET.anywhere){
+      const f=findInMushaf(heard);
+      if(f && !(f.pg.sura===LIVE.sura && f.pg.ayat[0]===LIVE.ayat[0])){
+        P=f.P; results=f.r.results;
+        LIVE.sura=f.pg.sura; LIVE.ayat=f.pg.ayat.slice(); LIVE.pos=0;
+        jump={sura:f.pg.sura, from:f.pg.ayat[0], to:f.pg.ayat[f.pg.ayat.length-1]};
+      }
+    }
     let lastAya=null;
     for(const r of results){
       const mw=P.meta[r.word]; if(!mw) continue;
@@ -841,6 +917,7 @@ loadSettings();
     const out={state:Object.assign({},STATE), errors:ERRORS.slice(),
                n_errors:ERRORS.length};
     if(lastAya!=null) out.ayah_idx=LIVE.ayat.indexOf(lastAya);
+    if(jump) out.jump=jump;          // UI turns to that page before painting
     return J(out);
   }
   const pad3=n=>('000'+n).slice(-3);
@@ -1150,7 +1227,9 @@ function updatePgButtons(){
   if(b) b.disabled = p>=S.nPages;
   if(h){
     const opt=$('pageSel').options[$('pageSel').selectedIndex];
-    h.textContent = opt ? (opt.dataset.short||opt.textContent) : '';
+    const sh=opt?(opt.dataset.short||''):'';
+    const m=sh.match(/(\d+)/);
+    h.textContent = m ? (EN()?('p.'+m[1]):('صفحة '+m[1])) : T('صفحة','Page');
   }
 }
 
@@ -1588,6 +1667,10 @@ async function send(f32){
     const fd=new FormData();
     fd.append('audio',encodeWav(f32,16000),'c.wav');
     const r=await fetch('/chunk',{method:'POST',body:fd}).then(r=>r.json());
+    // The reciter was found on a different page of the mushaf: turn there
+    // BEFORE painting, or the verdicts would be applied to words that are not
+    // on screen and the user would see nothing happen.
+    if(r&&r.jump){ await goToPage(r.jump); }
     if(r&&r.state) paint(r);
     if(r&&r.error){
       $('st').textContent=r.error.slice(0,40);
@@ -1805,6 +1888,10 @@ const SET_SPEC=[
    dAr:'مقدار الصوت المحفوظ قبل رصد بداية الكلام، حتى لا يُقتطع أول حرف. زِدها إن ضاع أول حرف من الكلمة.',
    dEn:'Audio kept from before speech is detected, so the first letter is not clipped. Raise it if the first letter goes missing.'},
   {grp:{ar:'الوضع المباشر',en:'Live mode'}},
+  {k:'anywhere',bool:true,
+   ar:'التلاوة من أيّ موضع في المصحف', en:'Recite anywhere in the mushaf',
+   dAr:'إن لم تكن التلاوة في الصفحة المعروضة، يبحث التطبيق عنها في المصحف كلّه وينتقل إليها. أطفئه لتبقى المتابعة محصورة في الصفحة الحالية.',
+   dEn:'If what you recite is not on the displayed page, the app looks for it across the whole mushaf and turns to it. Turn off to keep tracking on the current page only.'},
   {k:'slack',min:4,max:30,step:1,
    ar:'مرونة المطابقة', en:'Alignment slack',
    dAr:'كم يتقدّم المُطابِق أمام موضعك المتوقّع. أعلى = يتحمّل القفز، أقل = يلزمك بموضعك.',
@@ -2796,6 +2883,26 @@ function positionSide(){
 }
 window.addEventListener('resize',positionSide);
 positionSide();
+// Turn to a surah+ayah range the mushaf search located, and report whether the
+// page actually changed so callers can paint afterwards.
+async function goToPage(j){
+  try{
+    if(+$('sura').value !== j.sura){
+      $('sura').value = j.sura;
+      syncFieldLabel('sura');
+      await fillAyat();
+    }
+    const sel=$('pageSel');
+    let idx=-1;
+    if(S.ranges&&S.ranges.length)
+      idx=S.ranges.findIndex(r=>r.from===j.from && r.to===j.to);
+    if(idx>=0) sel.value=String(idx+1);
+    updatePgButtons();
+    await loadPage();
+    showTip(T('انتقلتُ إلى موضع تلاوتك','Jumped to where you are reciting'),1800);
+    return true;
+  }catch(e){ return false; }
+}
 $('pgPrev2').onclick=()=>$('prevPg').click();
 $('pgNext2').onclick=()=>$('nextPg').click();
 $('sura').onchange=async()=>{syncFieldLabel('sura');await fillAyat();loadPage();};

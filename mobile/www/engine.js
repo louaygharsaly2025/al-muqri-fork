@@ -14,8 +14,11 @@
     maddLimit: 1,       // madd length errors tolerated (1 = any madd error fails)
     strictVowel: true,  // any substituted haraka fails the word outright
     strictLetter: true, // any substituted LETTER fails the word outright
-    placeTol: 0.55,     // max edit cost per heard phoneme before a free-mode
-                        // placement is rejected instead of forced onto the page
+    placeTol: 0.35,     // max edit cost per heard phoneme for a free-mode match
+    placeMin: 12,       // shortest phrase that can be placed at all (phonemes)
+    placeMargin: 0.12,  // a WEAK best region must beat the next one by this
+    placeSure: 0.15,    // at or below this cost a match is strong enough to
+                        // stand on its own, repeats in the text notwithstanding
     slack: 12           // live-mode alignment look-ahead
   };
   const CFG = Object.assign({}, DEFAULTS);
@@ -82,17 +85,26 @@
     return ops;
   }
 
-  function ownersOf(spans, pos) {
-    const out = [];
+  // Which word owns the phoneme at `pos`. `ch` is that phoneme, when the caller
+  // has it.
+  //
+  // The spans put a word's FINAL connecting haraka at the START of the next
+  // word's span: الرحمٰنِ الرحيمِ slices as ["ءَررَحمَاان", "ِررَحِۦۦم"], and the
+  // kasra ending الرحمٰن sits at the front of الرحيم. Blaming a boundary error on
+  // BOTH words -- which is what this used to do -- reported one mistake twice:
+  // reciting الرحمٰنُ produced the identical "الصواب كسرة وأنت نطقت ضمة" on both
+  // words, when only the first was misread. A haraka on the boundary belongs to
+  // the word that ENDS there; anything else belongs to the word that starts.
+  function ownersOf(spans, pos, ch) {
     for (let i = 0; i < spans.length; i++) {
       const a = spans[i][0], b = spans[i][1];
       if (a <= pos && pos < b) {
-        out.push(i);
-        if (pos === a && i > 0) out.unshift(i - 1);
-        return out;
+        if (pos === a && i > 0 && ch !== undefined && HARAKAT.has(ch)) return [i - 1];
+        if (pos === a && i > 0 && ch === undefined) return [i - 1, i];  // legacy
+        return [i];
       }
     }
-    return out; // (fallback owner omitted; matches when spans are contiguous)
+    return []; // (fallback owner omitted; matches when spans are contiguous)
   }
 
   // Judge a selection [wFrom..wTo] of one ayah. Mirrors app.py /selection.
@@ -132,7 +144,7 @@
                                  HARAKAT.has(g) || MADD.has(g)))
           forgiven = true;
       }
-      for (const w of ownersOf(spans, pos)) {
+      for (const w of ownersOf(spans, pos, phonemes[pos])) {
         if (w < wFrom || w > wTo) continue;
         const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
         if (op === "match" || forgiven) { t.ok++; }
@@ -194,7 +206,7 @@
     for (const [op, ii, jj] of ops) {
       const pos = fromPos + ii;
       if (op === "match") lastMatchAbs = Math.max(lastMatchAbs, pos + 1);
-      for (const w of ownersOf(spans, pos)) {
+      for (const w of ownersOf(spans, pos, phon[pos])) {
         const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
         if (op === "match") { t.ok++; }
         else {
@@ -258,14 +270,38 @@
         dp[i][j] = best; bt[i][j] = b;
       }
     }
+    const nothing = why => ({ results: [], start: -1, end: -1, reason: why });
+    // (a) A short phrase cannot be placed honestly. The page offers ~1500
+    //     candidate end positions, so a handful of phonemes will always find
+    //     somewhere that fits by luck alone.
+    if (m < CFG.placeMin) return nothing("too-short");
+
     let iEnd = 0, bestc = Infinity;
     for (let i = 0; i <= n; i++) if (dp[i][m] < bestc) { bestc = dp[i][m]; iEnd = i; }
-    // "Best" is not the same as "good". This search always returns SOME region,
-    // so a phrase that is not on this page at all -- or audio the model heard
-    // badly -- used to be forced onto whichever words happened to score least
-    // badly, painting random words red in ayat the reciter never touched.
-    // Reject the placement instead when the cost per heard phoneme is too high.
-    if (bestc / m > CFG.placeTol) return { results: [], start: -1, end: -1, cost: bestc / m };
+
+    // (b) "Best of ~1500 tries" is not evidence of a match: taking the minimum
+    //     over that many candidate regions finds a good-looking score by chance
+    //     even when the recitation is not on this page at all. That is what
+    //     painted random words red in ayat the reciter never touched, so the
+    //     absolute quality has to clear a real bar.
+    if (bestc / m > CFG.placeTol) return nothing("no-match");
+
+    // (c) A weak match must also be UNIQUELY best, or we cannot tell which
+    //     region the reciter meant and would confidently mark the wrong ayah.
+    //     But a STRONG match needs no such test, and applying it there was a
+    //     bug: فبأي آلاء ربكما تكذبان repeats 31 times on its own page, so the
+    //     correct page was rejected as "ambiguous" and an unrelated page that
+    //     merely shared a prefix won by default. Text that repeats is not
+    //     ambiguous -- every occurrence is the same words, judged the same way.
+    if (bestc / m > CFG.placeSure) {
+      let rival = Infinity;
+      for (let i = 0; i <= n; i++) {
+        if (Math.abs(i - iEnd) <= m) continue;    // same region as the winner
+        if (dp[i][m] < rival) rival = dp[i][m];
+      }
+      if (rival < Infinity && (rival - bestc) / m < CFG.placeMargin)
+        return nothing("ambiguous");
+    }
     let i = iEnd, j = m; const ops = [];
     while (j > 0) {
       const b = bt[i][j];
@@ -277,7 +313,7 @@
     const start = i;
     const tally = {};
     for (const [op, ii, jj] of ops) {
-      for (const w of ownersOf(spans, ii)) {
+      for (const w of ownersOf(spans, ii, phon[ii])) {
         const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
         if (op === "match") { t.ok++; }
         else {
