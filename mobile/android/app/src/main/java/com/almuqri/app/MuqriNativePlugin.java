@@ -33,10 +33,10 @@ import com.google.android.play.core.assetpacks.model.AssetPackStatus;
 
 /**
  * Native ONNX Runtime bridge for the recitation model. Runs on all CPU cores
- * with optimized int8 kernels (XNNPACK when available) — far faster than the
- * single-thread WASM engine used before. The model is memory-mapped from a
- * file (copied once out of assets) so the 611 MB weights never sit in the Java
- * heap. Scoring/decoding stays in JS; this returns the collapsed phoneme ids.
+ * with optimized int8 kernels — far faster than the single-thread WASM engine
+ * used before. The model is memory-mapped straight out of the install-time
+ * asset pack, so the weights never sit in the Java heap and are never stored
+ * twice. Scoring/decoding stays in JS; this returns the collapsed phoneme ids.
  */
 @CapacitorPlugin(name = "MuqriNative")
 public class MuqriNativePlugin extends Plugin {
@@ -44,6 +44,7 @@ public class MuqriNativePlugin extends Plugin {
     // Model ships in the install-time asset pack "model_pack" -> its assets are
     // merged into the normal AssetManager namespace at assets/model/...
     private static final String ASSET_MODEL = "model/muaalem.onnx";
+    private static final String MODEL_PACK = "model_pack";  // install-time (the model)
     private static final String AUDIO_PACK = "audio_pack";  // on-demand (word-by-word)
     // Fixed audio window the model expects (samples @ 16 kHz). 4s window.
     private static final int N = 64000;
@@ -55,10 +56,32 @@ public class MuqriNativePlugin extends Plugin {
         if (session != null) return;
         env = OrtEnvironment.getEnvironment();
 
+        // An install-time asset pack is ALREADY a real directory on disk, so the
+        // model can be opened where it lies. Copying it into filesDir first --
+        // which is what this used to do -- meant every user carried the 838 MB
+        // model twice and waited ~2 minutes on first launch for the copy. Use
+        // the pack path when it is available, and delete any copy left behind
+        // by an older version to give that space back.
+        String modelPath = null;
+        try {
+            AssetPackLocation loc = apm().getPackLocation(MODEL_PACK);
+            if (loc != null && loc.assetsPath() != null) {
+                File f = new File(loc.assetsPath(), ASSET_MODEL);
+                if (f.length() > 0) modelPath = f.getAbsolutePath();
+            }
+        } catch (Exception ignored) { /* fall through to the copy below */ }
+
         File out = new File(getContext().getFilesDir(), "muaalem.onnx");
-        long assetLen = assetLength(ASSET_MODEL);
-        if (!out.exists() || out.length() != assetLen) {
-            copyAsset(ASSET_MODEL, out);
+        if (modelPath != null) {
+            if (out.exists()) out.delete();          // reclaim the old duplicate
+        } else {
+            // No pack location (sideloaded APK, or a delivery mode that does not
+            // expose a path): fall back to the copy so the app still runs.
+            long assetLen = assetLength(ASSET_MODEL);
+            if (!out.exists() || out.length() != assetLen) {
+                copyAsset(ASSET_MODEL, out);
+            }
+            modelPath = out.getAbsolutePath();
         }
 
         OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
@@ -70,7 +93,10 @@ public class MuqriNativePlugin extends Plugin {
         // them. Still a big win over the single-thread WASM engine.
 
         // createSession(path, ...) memory-maps the weights -> low RAM footprint.
-        session = env.createSession(out.getAbsolutePath(), opts);
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        session = env.createSession(modelPath, opts);
+        android.util.Log.i("MuqriPerf", "session ready in "
+                + (android.os.SystemClock.elapsedRealtime() - t0) + " ms from " + modelPath);
     }
 
     private long assetLength(String name) throws Exception {
@@ -290,7 +316,10 @@ public class MuqriNativePlugin extends Plugin {
 
             tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(in), new long[]{ N });
             Map<String, OnnxTensor> inputs = Collections.singletonMap("audio", tensor);
+            long tRun = android.os.SystemClock.elapsedRealtime();
             res = session.run(inputs);
+            android.util.Log.i("MuqriPerf", "infer "
+                    + (android.os.SystemClock.elapsedRealtime() - tRun) + " ms");
 
             float[][][] logits = (float[][][]) res.get("logits_phonemes").get().getValue();
             float[][] frames = logits[0];            // [frames][classes]

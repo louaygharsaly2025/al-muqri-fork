@@ -18,10 +18,10 @@ android {
         applicationId "com.almuqri.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // Each of 6 and 7 was uploaded to Play and then rejected for 16 KB page
-        // alignment, and Play reserves a version code permanently once uploaded
-        // even if the release is discarded. Hence 8.
-        versionCode 8
+        // 6 and 7 were uploaded and rejected for 16 KB page alignment, and a
+        // version code is reserved permanently once uploaded even if the
+        // release is discarded. 8 is the build live on Play; 9 is this update.
+        versionCode 9
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {

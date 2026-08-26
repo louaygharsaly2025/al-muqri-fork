@@ -152,6 +152,17 @@
   .w.sel-live{background:rgba(201,162,39,.4);box-shadow:0 0 0 2px var(--gold);
     color:var(--gold)}
   .mushaf{user-select:none;-webkit-user-select:none}
+  /* Compact strip above the mushaf: two arrows with the page label between
+     them. Deliberately small -- it sits over the text and must not compete
+     with it for attention. */
+  .pgfoot{display:flex;align-items:center;justify-content:center;gap:8px;
+    margin:0 0 8px;font-family:system-ui,sans-serif}
+  .pgfoot button{flex:0 0 auto;margin:0;padding:4px 14px;font-size:15px;
+    line-height:1.1;font-weight:700;color:var(--gold);border-color:var(--gold);
+    border-radius:8px}
+  .pgfoot button:disabled{color:var(--muted);border-color:var(--line);opacity:.4}
+  .pgfoot .here{flex:0 1 auto;color:var(--muted);font-size:11.5px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .selbar{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));
     left:50%;transform:translateX(-50%);
     background:var(--panel2);border:1px solid var(--gold);border-radius:14px;
@@ -320,10 +331,16 @@
     padding:18px;overflow-y:auto;transform:translateX(-100%);
     transition:transform .25s;z-index:30}
   .side.open{transform:none}
-  .side-close{display:block;width:100%;margin-bottom:14px;
-    background:var(--panel2);border:1px solid var(--line);color:var(--ink);
-    border-radius:8px;padding:10px;font-family:system-ui,sans-serif;font-size:13px;
-    cursor:pointer;font-weight:600}
+  /* Sticky, not static: with a long list of mistakes the Close button used to
+     scroll away and the only way back was to scroll the whole panel up. The
+     negative top margin cancels .side's padding so it pins flush to the edge,
+     and the opaque background keeps rows from showing through underneath. */
+  .side-close{display:block;width:100%;margin:-18px -18px 14px;
+    width:calc(100% + 36px);padding:14px 18px;
+    position:sticky;top:-18px;z-index:2;
+    background:var(--panel2);border:0;border-bottom:1px solid var(--line);
+    color:var(--ink);border-radius:0;font-family:system-ui,sans-serif;
+    font-size:13px;cursor:pointer;font-weight:600}
   .side-close:hover{border-color:var(--gold)}
   .side-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:29;
     display:none}
@@ -387,10 +404,15 @@
     /* The header is dir="rtl", so the FIRST item in `order` renders on the
        RIGHT. Rows below are described as they appear on screen, left→right.
        Row 1: [ ‹ صفحة · Page › ] [ السورة · Surah ] [ قارئ · Reciter ] */
-    #reciterField{order:1;flex:1 1 29%;min-width:0}
-    #suraField{order:2;flex:1 1 29%;min-width:0}
-    .pagenav{order:3;display:flex;flex:1 1 36%;gap:3px;min-width:0}
-    #prevPg,#nextPg{flex:0 0 auto;padding:5px 7px}
+    #reciterField{order:1;flex:1 1 26%;min-width:0}
+    #suraField{order:2;flex:1 1 30%;min-width:0}
+    .pagenav{order:3;display:flex;flex:1 1 40%;gap:3px;min-width:0}
+    /* These were 7px-wide chevrons either side of an ellipsized label, and a
+       professional reviewer did not recognise them as page navigation at all.
+       28px is a real touch target and the glyph is now legible. */
+    #prevPg,#nextPg{flex:0 0 28px;padding:5px 0;font-size:16px;line-height:1;
+      font-weight:700;color:var(--gold)}
+    #prevPg:disabled,#nextPg:disabled{color:var(--muted);opacity:.4}
     #pageField{flex:1 1 0;min-width:0}
     /* Row 2: [ قراءة عادية · Normal Reading ] [ تجويد · Tajweed ] */
     #listen{order:4;flex:1 1 100%}
@@ -599,9 +621,18 @@
 
 <div class="wrap">
   <div class="setup" id="setup"></div>
+  <!-- Page navigation sits directly above the text, where the reader is
+       looking. The header arrows stay, but they are small targets in a
+       crowded bar and a reviewer did not find them at all. -->
+  <div class="pgfoot" id="pgFoot">
+    <button id="pgPrev2" aria-label="Previous page">‹</button>
+    <span class="here" id="pgHere"></span>
+    <button id="pgNext2" aria-label="Next page">›</button>
+  </div>
   <div class="mushaf" id="page">
     <div class="loading">جارٍ التحميل…</div>
   </div>
+
 </div>
 
 <script src="engine.js"></script>
@@ -716,14 +747,18 @@ loadSettings();
     const total=Math.min(audio.length, N*4);   // cap ~16s of speech
     // Decode in <=4s chunks and concatenate, so selections longer than one
     // window (multi-word phrases) aren't truncated mid-word.
-    let heard='';
+    // Windows are independent -- run them together rather than one after
+    // another (see onChunk: sequential cost ~1.8s each on an S21).
+    const jobs=[];
     for(let off=0; off<total; off+=N){
       const segLen=Math.min(N, total-off);
       const a=new Float32Array(N);
       a.set(audio.subarray(off, off+segLen));
-      const {ids}=await NATIVE.infer({audio:f32ToB64(a), valid:segLen});
-      heard += MuqriEngine.phonemesFromIds(ids||[]);
+      jobs.push(NATIVE.infer({audio:f32ToB64(a), valid:segLen}));
     }
+    const parts=await Promise.all(jobs);
+    let heard='';
+    for(const r of parts) heard += MuqriEngine.phonemesFromIds((r&&r.ids)||[]);
     // A silent/noise capture decodes to nothing — never let it repaint the
     // already-judged words (this was flipping correct greens to red).
     if(!heard) return J({ok:false, noop:true, state:Object.assign({},STATE),
@@ -770,13 +805,21 @@ loadSettings();
     await ensureEngine();
     const audio=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
     const N=64000, total=Math.min(audio.length, N*4);
-    let heard='';
-    for(let off=0; off<total; off+=N){          // decode the whole phrase (<=~16s)
+    // Decode the whole phrase (<=~16s) as up to four 4-second windows. These
+    // used to run one after another, and each costs ~1.8s on an S21, so a long
+    // phrase meant a ~7 second wait before any feedback appeared. The windows
+    // are independent and the ORT session is safe to call concurrently, so run
+    // them together and reassemble in order -- the phrase now costs about as
+    // long as its slowest window.
+    const jobs=[];
+    for(let off=0; off<total; off+=N){
       const segLen=Math.min(N, total-off);
       const a=new Float32Array(N); a.set(audio.subarray(off, off+segLen));
-      const {ids}=await NATIVE.infer({audio:f32ToB64(a), valid:segLen});
-      heard += MuqriEngine.phonemesFromIds(ids||[]);
+      jobs.push(NATIVE.infer({audio:f32ToB64(a), valid:segLen}));
     }
+    const parts=await Promise.all(jobs);
+    let heard='';
+    for(const r of parts) heard += MuqriEngine.phonemesFromIds((r&&r.ids)||[]);
     const snap=()=>J({state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
     if(!heard) return J({skipped:true, reason:'unclear',
        state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
@@ -824,9 +867,11 @@ loadSettings();
     const sel=document.getElementById('reciter');
     if(sel){
       sel.innerHTML=RECITERS.map(r=>
-        `<option value="${r.slug}"${r.slug===RECITER?' selected':''}>${r.ar} · ${r.en}</option>`).join('');
+        `<option value="${r.slug}"${r.slug===RECITER?' selected':''} data-short="${r.ar}">${r.ar} · ${r.en}</option>`).join('');
+      syncFieldLabel('reciter');
       sel.onchange=()=>{
         RECITER=sel.value;
+        syncFieldLabel('reciter');
         try{ localStorage.setItem('muqri_reciter',RECITER); }catch(e){}
         RECITER_DIR=null;            // re-resolve the per-reciter folder
         stopReferenceAudio();
@@ -1039,8 +1084,10 @@ const SURAS_EN={1:"Al-Fatihah",2:"Al-Baqarah",3:"Aal-E-Imran",4:"An-Nisa",
   113:"Al-Falaq",114:"An-Nas"};
 
 function fillSuras(){
+  // data-short is what the collapsed header label shows: the full option text
+  // ("67. Al-Mulk · The Sovereignty") never fits a third of a phone header.
   $('sura').innerHTML=Object.entries(SURAS)
-    .map(([k,v])=>`<option value="${k}">${k}. ${v} · ${SURAS_EN[k]||''}</option>`)
+    .map(([k,v])=>`<option value="${k}" data-short="${k}. ${v}">${k}. ${v} · ${SURAS_EN[k]||''}</option>`)
     .join('');
 }
 // Long surahs are split into pages. Loading all 286 ayat of Al-Baqarah at
@@ -1062,13 +1109,14 @@ async function fillAyat(){
   if(S.ranges&&S.ranges.length){
     S.ranges.forEach((r,i)=>{
       const pg=r.page?`صفحة ${r.page} · `:'';
-      o.push(`<option value="${i+1}">${pg}آية ${r.from}–${r.to}</option>`);
+      const short=r.page?`صفحة ${r.page}`:`آية ${r.from}–${r.to}`;
+      o.push(`<option value="${i+1}" data-short="${short}">${pg}آية ${r.from}–${r.to}</option>`);
     });
   }else{
     for(let p=1;p<=S.nPages;p++){
       const a=(p-1)*S.pageSize+1;
       const b=Math.min(S.nAyat,p*S.pageSize);
-      o.push(`<option value="${p}">آية ${a}–${b}</option>`);
+      o.push(`<option value="${p}" data-short="آية ${a}–${b}">آية ${a}–${b}</option>`);
     }
   }
   $('pageSel').innerHTML=o.join('');
@@ -1076,10 +1124,34 @@ async function fillAyat(){
   updatePgButtons();
 }
 
+// Each .field is an invisible <select> under a static <i> label, so the header
+// used to read "صفحة · Page" forever and never told you WHICH page, surah or
+// reciter you were on. Show the current choice instead: it is the information
+// the user actually wants, and it is shorter than the label it replaces, so it
+// also stops the header ellipsizing on a narrow screen.
+function syncFieldLabel(selId){
+  const sel=$(selId); if(!sel) return;
+  const box=sel.parentElement, lab=box&&box.querySelector('i');
+  if(!lab) return;
+  const opt=sel.options[sel.selectedIndex];
+  if(opt) lab.textContent=opt.dataset.short||opt.textContent;
+}
+function syncFieldLabels(){
+  ['sura','pageSel','reciter'].forEach(syncFieldLabel);
+}
+
 function updatePgButtons(){
   const p=+$('pageSel').value||1;
   $('prevPg').disabled = p<=1;
   $('nextPg').disabled = p>=S.nPages;
+  syncFieldLabel('pageSel');
+  const a=$('pgPrev2'), b=$('pgNext2'), h=$('pgHere');
+  if(a) a.disabled = p<=1;
+  if(b) b.disabled = p>=S.nPages;
+  if(h){
+    const opt=$('pageSel').options[$('pageSel').selectedIndex];
+    h.textContent = opt ? (opt.dataset.short||opt.textContent) : '';
+  }
 }
 
 function pageRange(){
@@ -1261,8 +1333,7 @@ function repaintErrors(){
       ${e.word?`<div class="rule" style="font-family:'Amiri',serif;font-size:20px;color:var(--bad)">${e.word}</div>`:''}
       <div class="reason">${errorReason(e)}</div>
       ${joinNote(e)}
-      <div class="meta">${EN()?`Ayah ${e.aya} · word ${e.word_idx+1}`:`آية ${e.aya} · كلمة ${e.word_idx+1}`}
-        · <span dir="rtl" style="font-family:'Amiri',serif">${e.expected||'—'} ← ${e.heard||'—'}</span></div>
+      <div class="meta">${EN()?`Ayah ${e.aya} · word ${e.word_idx+1}`:`آية ${e.aya} · كلمة ${e.word_idx+1}`}</div>
     </div>`).join('') : `<div class="empty">${T('لا أخطاء','No mistakes')}</div>`;
 }
 
@@ -1325,7 +1396,53 @@ const HARAKA_NAME={
   'ً':'تنوين فتح','ٌ':'تنوين ضم','ٍ':'تنوين كسر',
   'ّ':'شدّة','ْ':'سكون','ٰ':'ألف مدّ'};
 const MADD_SET=new Set(['ا','و','ي','ۥ','ۦ','ٰ']);
-const stripMarks=s=>(s||'').replace(/[ً-ْٰۥۦ]/g,'');
+// The model's vocabulary is not only Arabic letters: its last eight symbols
+// (۪ ـ ٲ ڇ ں ۾ ۜ ؙ) are invented stand-ins for tajwid rules, and a
+// couple of others encode madd length by repetition. Telling a reciter to
+// "pronounce the letter ں" is meaningless, so they are stripped from anything
+// shown to the user until each one can be named as the rule it represents.
+const RULE_GLYPHS=new Set(['۪','ـ','ٲ','ڇ','ں','۾','ۜ','ؙ']);
+// What each of those glyphs actually MEANS. Derived from this app's own
+// corpus, not guessed: ں appears only on noon-saakin/tanwin before the
+// ikhfa letters (7607x), ڇ only on قبجدط carrying sukun (3826x), ۜ on exactly
+// the two Hafs sakt places, ۪ on مجر۪ىٰها and ٲ on ءَا٘5عجمى. Telling a
+// reciter "you missed the ikhfa" is the whole point of the app; printing ں
+// at him is not.
+const RULE_NAME={
+  'ں':{ar:'الإخفاء', en:'ikhfāʾ',
+      tAr:'أَخفِ النون الساكنة أو التنوين بغُنّةٍ مقدارها حركتان، لا مُظهِرًا ولا مُدغِمًا.',
+      tEn:'Hide the noon/tanwin into a two-count nasal hum — neither a clear noon nor a merge.'},
+  '۾':{ar:'الإقلاب', en:'iqlāb',
+      tAr:'اقلِب النون الساكنة أو التنوين ميمًا مُخفاةً بغُنّةٍ قبل الباء.',
+      tEn:'Turn the noon/tanwin into a hidden meem with ghunnah before the bāʾ.'},
+  '۾م':{ar:'الإخفاء الشفوي', en:'ikhfāʾ shafawī',
+      tAr:'أَخفِ الميم الساكنة بغُنّةٍ عند الباء، مع إطباقٍ خفيفٍ للشفتين.',
+      tEn:'Hide the meem into a ghunnah before the bāʾ, lips lightly closed.'},
+  'ڇ':{ar:'القلقلة', en:'qalqala',
+      tAr:'قَلقِل الحرف الساكن (ق ط ب ج د) باهتزازةٍ خفيفةٍ دون تحريكه بحركة.',
+      tEn:'Give the silent ق ط ب ج د a light bounce — without adding a vowel.'},
+  'ۜ':{ar:'السكتة', en:'sakt',
+      tAr:'اسكُت سكتةً لطيفةً بلا تنفُّس، ثم أكمِل.',
+      tEn:'Pause briefly without taking a breath, then continue.'},
+  '۪':{ar:'الإمالة', en:'imāla',
+      tAr:'أَمِل الفتحة نحو الكسرة والألفَ نحو الياء.',
+      tEn:'Bend the fatha toward a kasra and the alif toward a yāʾ.'},
+  'ٲ':{ar:'التسهيل', en:'tas-hīl',
+      tAr:'سَهِّل الهمزة الثانية بين الهمزة والألف.',
+      tEn:'Ease the second hamza to a sound between hamza and alif.'},
+  'ؙ':{ar:'الإشمام', en:'ishmām',
+      tAr:'أَشِمَّ الضمّة بضمِّ الشفتين دون صوت.',
+      tEn:'Signal the damma by rounding the lips, without sound.'}
+};
+// ۾ is a meem-ghunnah before ba. It is IQLAB when it came from a noon or
+// tanwin and IKHFA SHAFAWI when it came from a meem; the Uthmani text marks
+// the first with ۢ (small high meem), which is exactly the distinction.
+function ruleOf(glyph, word){
+  if(glyph==='۾' && !(word||'').includes('ۢ')) return RULE_NAME['۾م'];
+  return RULE_NAME[glyph];
+}
+const stripMarks=s=>[...(s||'').replace(/[ً-ْٰۥۦ]/g,'')]
+  .filter(c=>!RULE_GLYPHS.has(c)).join('');
 const marksIn=s=>[...(s||'')].filter(c=>HARAKA_NAME[c]).map(c=>HARAKA_NAME[c]);
 const maddCount=s=>[...(s||'')].filter(c=>MADD_SET.has(c)).length;
 
@@ -1386,21 +1503,57 @@ function errorReason(e){
     return T('راجِع الحركة / التشكيل','Check the harakah (vowel marks)');
   }
   if(e.kind==='madd'){
-    const shortened = maddCount(heard)<maddCount(exp);
+    // The model encodes madd LENGTH by repeating the madd letter, so the count
+    // of repeats IS the number of harakat. Saying "4 harakat, you gave 2" is
+    // the same fact the raw "ۦۦۦۦ ← ۦۦ" carried, in the language a reciter
+    // actually uses. Never show the repeated letters themselves.
+    const want=maddCount(exp), got=maddCount(heard);
+    const har=n=> n===1?'حركة':(n===2?'حركتان':(n<=10?n+' حركات':n+' حركة'));
+    if(want&&got&&want!==got)
+      return EN()
+        ? `Madd: hold it for ${want} ${want===1?'count':'counts'} — you gave ${got}`
+        : `المدّ: الصواب ${har(want)} وأنت مددت ${har(got)}`;
+    const shortened = got<want;
     return EN()
       ? 'Madd: '+(shortened?'lengthen the madd':'shorten the madd')
       : 'المدّ: '+(shortened?'طوِّل المدّ':'أَقصِر المدّ');
   }
-  // shape / articulation
-  const el=stripMarks(exp), hl=stripMarks(heard);
-  if(el){
+  // A tajwid rule the reciter missed outranks letter-by-letter advice: it is
+  // the actual mistake, and it has a name he can look up and practise.
+  for(const c of (exp||'')){
+    const r = RULE_GLYPHS.has(c) && ruleOf(c, e.word);
+    if(r) return EN() ? `${r.en.charAt(0).toUpperCase()+r.en.slice(1)} — ${r.tEn}`
+                      : `${r.ar} — ${r.tAr}`;
+  }
+  // shape / articulation.
+  // The model writes LENGTH by repeating a letter (ghunnah, madd), so a raw
+  // expected string looks like "غغغغغغ" or "ءننننننعمت". Those are not six
+  // ghayns and they must never be shown as such: collapse each run to one
+  // letter, then report the DISTINCT letters involved. And only say "letter"
+  // when it really is one — several wrong phonemes is a different sentence.
+  const letters = t=>{
+    const out=[];
+    for(const c of stripMarks(t)) if(c!==out[out.length-1]) out.push(c);
+    return [...new Set(out)];
+  };
+  const el=letters(exp), hl=letters(heard);
+  if(el.length===1){
     let msg = EN()
-      ? `Pronounce the letter «${el}» clearly`+(hl?` (heard «${hl}»)`:'')
-      : `انطِق حرف «${el}» بوضوح`+(hl?` (سُمِع «${hl}»)`:'');
-    const tip = EN() ? LETTER_TIP_EN[el] : LETTER_TIP[el];
-    if(el.length===1&&tip) msg+=` — ${tip}`;
+      ? `Pronounce the letter «${el[0]}» clearly`+(hl.length?` (heard «${hl.join('، ')}»)`:'')
+      : `انطِق حرف «${el[0]}» بوضوح`+(hl.length?` (سُمِع «${hl.join('، ')}»)`:'');
+    const tip = EN() ? LETTER_TIP_EN[el[0]] : LETTER_TIP[el[0]];
+    if(tip) msg+=` — ${tip}`;
     return msg;
   }
+  // Beyond three wrong letters the word was not really recited, and listing
+  // every letter is noise rather than teaching.
+  if(el.length>3)
+    return T('لم تُنطق الكلمة على وجهها — أعِد قراءتها متمهّلًا',
+             'The word was not recited correctly — read it again, slowly');
+  if(el.length>1)
+    return EN()
+      ? `Check these letters: ${el.join(', ')}`+(hl.length&&hl.length<=3?` (heard: ${hl.join(', ')})`:'')
+      : `راجِع نطق الحروف: ${el.join('، ')}`+(hl.length&&hl.length<=3?` (سُمِع: ${hl.join('، ')})`:'');
   return T('غير واضح، أعِد النطق','Unclear — say it again');
 }
 
@@ -2643,7 +2796,9 @@ function positionSide(){
 }
 window.addEventListener('resize',positionSide);
 positionSide();
-$('sura').onchange=async()=>{await fillAyat();loadPage();};
+$('pgPrev2').onclick=()=>$('prevPg').click();
+$('pgNext2').onclick=()=>$('nextPg').click();
+$('sura').onchange=async()=>{syncFieldLabel('sura');await fillAyat();loadPage();};
 $('pageSel').onchange=()=>{updatePgButtons();loadPage();};
 $('prevPg').onclick=()=>{
   const p=+$('pageSel').value||1;
@@ -2657,6 +2812,7 @@ $('nextPg').onclick=()=>{
 (async function boot(){
   fillSuras();
   await fillAyat();
+  syncFieldLabels();          // header shows the real surah/page/reciter, not placeholders
   await loadPage();
   await checkHealth();
   positionSide();

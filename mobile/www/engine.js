@@ -14,6 +14,8 @@
     maddLimit: 1,       // madd length errors tolerated (1 = any madd error fails)
     strictVowel: true,  // any substituted haraka fails the word outright
     strictLetter: true, // any substituted LETTER fails the word outright
+    placeTol: 0.55,     // max edit cost per heard phoneme before a free-mode
+                        // placement is rejected instead of forced onto the page
     slack: 12           // live-mode alignment look-ahead
   };
   const CFG = Object.assign({}, DEFAULTS);
@@ -258,6 +260,12 @@
     }
     let iEnd = 0, bestc = Infinity;
     for (let i = 0; i <= n; i++) if (dp[i][m] < bestc) { bestc = dp[i][m]; iEnd = i; }
+    // "Best" is not the same as "good". This search always returns SOME region,
+    // so a phrase that is not on this page at all -- or audio the model heard
+    // badly -- used to be forced onto whichever words happened to score least
+    // badly, painting random words red in ayat the reciter never touched.
+    // Reject the placement instead when the cost per heard phoneme is too high.
+    if (bestc / m > CFG.placeTol) return { results: [], start: -1, end: -1, cost: bestc / m };
     let i = iEnd, j = m; const ops = [];
     while (j > 0) {
       const b = bt[i][j];
@@ -307,7 +315,7 @@
       results.push({ word: w, status: bad ? "bad" : "good", kind: k,
                      expected: t.exp.slice(0, 14), heard: t.got.slice(0, 14) });
     }
-    return { results, start, end: iEnd };
+    return { results, start, end: iEnd, cost: bestc / m };
   }
   function pheq(phon, heard, i, j) { return phon[i - 1] === heard[j - 1]; }
 
