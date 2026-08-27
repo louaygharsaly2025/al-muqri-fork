@@ -204,6 +204,124 @@
     padding:10px 12px;border-radius:6px;margin-top:16px;line-height:1.75}
   .loading{text-align:center;padding:50px 20px;color:var(--muted);
     font-family:system-ui,sans-serif}
+
+  /* The join arrows mark words fused by tajwid — they cannot be recited apart
+     without changing their sound. Flashing draws the eye to that at the moment
+     the reciter selects one of them alone.
+     The arrow is a CSS triangle: width and height are ZERO and the shape is
+     made of borders. So scale() has nothing to scale and a plain opacity blink
+     on something that small goes unnoticed. Animate the BORDER COLOUR (the
+     only thing actually painted) and add a halo via a pseudo-element that has
+     real size. */
+  @keyframes joinflash-prev{
+    0%,100%{border-left-color:var(--bad)}
+    50%{border-left-color:#fff6a8}}
+  @keyframes joinflash-next{
+    0%,100%{border-right-color:var(--bad)}
+    50%{border-right-color:#fff6a8}}
+  @keyframes joinhalo{
+    0%{opacity:.85;transform:translate(-50%,-50%) scale(.6)}
+    70%{opacity:0;transform:translate(-50%,-50%) scale(2.6)}
+    100%{opacity:0}}
+  /* Three seconds at .5s per pulse = 6 pulses. Long enough to catch the eye
+     mid-recitation without becoming noise. */
+  .link.flash.to-prev{animation:joinflash-prev .5s ease-in-out 6}
+  .link.flash.to-next{animation:joinflash-next .5s ease-in-out 6}
+  .link.flash::after{animation-iteration-count:6}
+  /* A seam arrow marks an INTERNAL join, so unlike the edge hints it is not
+     clickable — it is telling you why a word was marked wrong. */
+  .link.seam{cursor:default}
+  .link.flash::after{
+    content:'';position:absolute;left:50%;top:50%;
+    width:22px;height:22px;border-radius:50%;
+    background:radial-gradient(circle,rgba(217,83,79,.8),rgba(217,83,79,0) 70%);
+    animation:joinhalo .5s ease-out 3;pointer-events:none}
+
+  /* The mistakes button pulses while there are mistakes you have not looked
+     at, and stops the moment the panel is opened. */
+  @keyframes mistpulse{
+    0%,100%{box-shadow:0 0 0 0 rgba(217,83,79,.55)}
+    50%{box-shadow:0 0 0 7px rgba(217,83,79,0)}}
+  #panel.unseen{border-color:var(--bad);color:var(--bad);
+    animation:mistpulse 1.4s ease-out infinite}
+
+  /* Page navigation. These were the same dark grey as everything else and
+     easy to miss; they are the control you reach for most. */
+  .pgnav{background:var(--panel2);color:var(--gold);
+    border:1px solid var(--gold);font-size:20px;line-height:1;
+    padding:6px 15px;font-weight:700}
+  .pgnav:hover:not(:disabled){background:var(--gold);color:#191307}
+  .pgnav:disabled{color:var(--muted);border-color:var(--line);opacity:.5}
+
+  /* Generated feedback is bilingual. The page root is dir="rtl" and some rules
+     set direction:rtl outright, so a `dir` attribute alone loses to them —
+     English came out right-aligned with its punctuation flung to the wrong
+     end. These declare BOTH direction and alignment, and are specific enough
+     to win. The Qur'anic text is never affected: it is always Arabic and keeps
+     the page default. */
+  [dir="ltr"]{direction:ltr !important;text-align:left !important}
+  [dir="rtl"]{direction:rtl;text-align:right}
+  .err .reason[dir="ltr"], .err .meta[dir="ltr"],
+  .selbar .hint[dir="ltr"], .modalbody[dir="ltr"]{
+    direction:ltr !important;text-align:left !important}
+
+  /* ---- language toggle, settings / about / disclaimer ---- */
+  .langtog{display:inline-flex;border:1px solid var(--line);border-radius:8px;
+    overflow:hidden;font-family:system-ui,sans-serif}
+  .langtog button{border:0;border-radius:0;padding:6px 10px;font-size:12px;
+    background:transparent;color:var(--muted);cursor:pointer}
+  .langtog button.on{background:var(--gold);color:#0b0f0d;font-weight:700}
+
+  .sideclose{position:absolute;top:10px;left:10px;width:28px;height:28px;
+    line-height:1;padding:0;border-radius:8px;font-size:14px;
+    background:var(--panel2);color:var(--muted);border:1px solid var(--line);
+    cursor:pointer;z-index:2}
+  .sideclose:hover{color:var(--ink)}
+
+  /* A desktop window is not a phone header: the panels get real width and sit
+     centred, rather than sliding in from an edge. */
+  .modalback{position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:120;
+    display:none;align-items:center;justify-content:center;padding:24px}
+  .modalback.show{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:16px;
+    width:min(760px,100%);max-height:min(84vh,900px);display:flex;
+    flex-direction:column;box-shadow:0 24px 70px rgba(0,0,0,.6);
+    font-family:system-ui,sans-serif}
+  .modalhead{display:flex;align-items:center;gap:12px;padding:16px 20px;
+    border-bottom:1px solid var(--line)}
+  .modalhead h2{margin:0;font-size:17px;flex:1}
+  .modalhead button{background:transparent;border:0;color:var(--muted);
+    font-size:16px;cursor:pointer;padding:4px 8px;border-radius:8px}
+  .modalhead button:hover{color:var(--ink);background:var(--panel2)}
+  .modalbody{padding:8px 20px 16px;overflow:auto;font-size:14px;
+    line-height:1.65}
+  .modalfoot{display:flex;align-items:center;gap:12px;padding:14px 20px;
+    border-top:1px solid var(--line)}
+  .modalfoot .go{margin-inline-start:auto}
+  .chk{display:flex;align-items:center;gap:8px;color:var(--muted);
+    font-size:13px;cursor:pointer}
+
+  .setrow{display:grid;grid-template-columns:1fr auto;gap:6px 16px;
+    align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+  .setrow:last-child{border-bottom:0}
+  .setrow .lbl{font-weight:600}
+  .setrow .desc{grid-column:1/-1;color:var(--muted);font-size:12.5px;
+    line-height:1.6;margin-top:-2px}
+  .setrow input[type=number]{width:96px;padding:7px 9px;border-radius:8px;
+    border:1px solid var(--line);background:var(--panel2);color:var(--ink);
+    font-family:inherit;font-size:14px;text-align:center}
+  .setrow input[type=checkbox]{width:18px;height:18px;accent-color:var(--gold)}
+  .setgroup{margin:18px 0 4px;font-size:12px;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--muted)}
+  .aboutsec{margin:16px 0}
+  .aboutsec h4{margin:0 0 6px;font-size:14px}
+  .aboutsec p{margin:0 0 8px;color:var(--muted);font-size:13.5px;line-height:1.7}
+  .aboutsec code{background:var(--panel2);padding:2px 6px;border-radius:6px;
+    font-size:12.5px}
+  .aboutsec a{color:var(--gold);text-decoration:none;
+    border-bottom:1px solid rgba(201,162,39,.4)}
+  .aboutsec a:hover{border-bottom-color:var(--gold)}
+  .aboutsec b{color:var(--ink)}
 </style>
 </head>
 <body>
@@ -211,9 +329,10 @@
 <header>
   <h1>ال<span>مقرئ</span> · Al‑Muqri’</h1>
   <select id="sura"></select>
-  <button id="prevPg">‹</button>
+  <button class="pgnav" id="prevPg" title="الصفحة السابقة · Previous page">‹</button>
   <select id="pageSel"></select>
-  <button id="nextPg">›</button>
+  <button class="pgnav" id="nextPg" title="الصفحة التالية · Next page">›</button>
+  <select id="reciter" title="القارئ · Reciter"></select>
   <button class="go" id="rec">● ابدأ · Start</button>
   <button id="clr">مسح · Clear</button>
   <span class="seg" id="listen" title="نمط الاستماع للتلاوة المرجعية">
@@ -221,6 +340,11 @@
     <button id="segNorm">قراءة عادية · Normal Reading</button>
   </span>
   <button id="panel">الأخطاء · Mistakes ◂</button>
+  <button id="settingsBtn" title="الإعدادات · Settings">⚙</button>
+  <button id="aboutBtn" title="عن التطبيق · About">عن · About</button>
+  <span class="langtog" id="langTop">
+    <button data-l="ar">ع</button><button data-l="en">EN</button>
+  </span>
   <div class="spacer"></div>
   <span class="audio-status" id="selAudioStatus"></span>
   <div class="meter"><i id="lvl"></i></div>
@@ -228,6 +352,7 @@
 </header>
 
 <div class="side open" id="side">
+  <button class="sideclose" id="sideClose" title="إغلاق · Close">✕</button>
   <div class="stat">
     <div><b id="sOk">0</b><span>صحيح · Correct</span></div>
     <div><b id="sBad">0</b><span>أخطاء · Mistakes</span></div>
@@ -244,7 +369,66 @@
 
 <div class="tip" id="tip"></div>
 
+<!-- Settings. Every value here changes how strictly a word is judged, so each
+     one carries a plain sentence saying what it does — a number with no
+     explanation is worse than no control at all. -->
+<div class="modalback" id="setBack">
+  <div class="modal">
+    <div class="modalhead">
+      <h2 id="setTitle">الإعدادات · Settings</h2>
+      <button id="setClose">✕</button>
+    </div>
+    <div class="modalbody" id="setBody"></div>
+    <div class="modalfoot">
+      <button id="setReset">استعادة الافتراضي · Reset</button>
+      <button class="go" id="setSave">حفظ · Save</button>
+    </div>
+  </div>
+</div>
 
+<div class="modalback" id="aboutBack">
+  <div class="modal">
+    <div class="modalhead">
+      <h2 id="aboutTitle">عن التطبيق · About</h2>
+      <button id="aboutClose">✕</button>
+    </div>
+    <div class="modalbody" id="aboutBody"></div>
+    <div class="modalfoot">
+      <button class="go" id="aboutOk">تمام · OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- How much reference audio to fetch. Downloading a whole surah is minutes of
+     network on a long one, so it is asked, never assumed. -->
+<div class="modalback" id="askBack">
+  <div class="modal" style="width:min(520px,100%)">
+    <div class="modalhead">
+      <h2 id="askTitle">تنزيل التلاوة · Download recitation</h2>
+      <button id="askClose">✕</button>
+    </div>
+    <div class="modalbody" id="askBody"></div>
+    <div class="modalfoot">
+      <button id="askCancel">إلغاء · Cancel</button>
+      <button id="askSurah">السورة كاملة · Whole surah</button>
+      <button class="go" id="askPage">هذه الصفحة · This page</button>
+    </div>
+  </div>
+</div>
+
+<!-- Shown once, on first launch. The app grades pronunciation with a model;
+     it is not a teacher and must not be mistaken for one. -->
+<div class="modalback" id="noteBack">
+  <div class="modal">
+    <div class="modalhead"><h2 id="noteTitle">تنبيه · Please read</h2></div>
+    <div class="modalbody" id="noteBody"></div>
+    <div class="modalfoot">
+      <label class="chk"><input type="checkbox" id="noteHide">
+        <span id="noteHideTxt">لا تُظهر هذا مجدداً · Don't show again</span></label>
+      <button class="go" id="noteOk">فهمت · Understood</button>
+    </div>
+  </div>
+</div>
 
 <button class="playfab" id="selPlay" title="استمع · Listen">▶ استمع · Listen</button>
 
@@ -455,6 +639,20 @@ function render(){
 
 function paint(st){
   if(!st) return;
+  window.__lastState=st;      // so the language toggle can redraw the reasons
+  // Pulse the Mistakes button when new ones arrive that you have not seen.
+  // The panel starts OPEN, so "is it open" alone is not the test — while it is
+  // open the mistakes are on screen and count as seen; the pulse is for when
+  // it has been closed.
+  const nErr=st.n_errors||0;
+  const panelOpen=$('side').classList.contains('open');
+  if(panelOpen){
+    S.seenErrN=nErr;
+    $('panel').classList.remove('unseen');
+  }else if(nErr>(S.seenErrN||0)){
+    $('panel').classList.add('unseen');
+  }
+  S.lastErrN=nErr;
   const ws=st.state||{};
   const hadSel = selActive();
   document.querySelectorAll('.w').forEach(el=>{
@@ -484,9 +682,10 @@ function paint(st){
   $('errs').innerHTML = errs.length ? errs.slice(0,30).map(e=>`
     <div class="err">
       ${e.word?`<div class="rule" style="font-family:'Amiri',serif;font-size:20px;color:var(--bad)">${e.word}</div>`:''}
-      <div class="reason">${errorReason(e)}</div>
-      <div class="meta">آية ${e.aya} · كلمة ${e.word_idx+1}
-        · <span dir="rtl" style="font-family:'Amiri',serif">${e.expected||'—'} ← ${e.heard||'—'}</span></div>
+      <div class="reason" dir="${EN()?'ltr':'rtl'}">${errorReason(e)}</div>
+      <div class="meta" dir="${EN()?'ltr':'rtl'}">${EN()
+        ? `ayah ${e.aya} · word ${e.word_idx+1}`
+        : `آية ${e.aya} · كلمة ${e.word_idx+1}`}</div>
     </div>`).join('') : '<div class="empty">لا أخطاء</div>';
 }
 
@@ -529,7 +728,8 @@ function downsample(buf,from,to){
 }
 
 function setLiveHint(msg,kind){
-  const h=$('liveHint'); if(h) h.textContent=msg;
+  const h=$('liveHint');
+  if(h){ h.textContent=msg; h.dir = EN() ? 'ltr' : 'rtl'; }
   const d=$('liveDot'); if(d) d.className='dot '+(kind==='err'?'think':'live');
 }
 
@@ -549,9 +749,112 @@ const HARAKA_NAME={
   'ً':'تنوين فتح','ٌ':'تنوين ضم','ٍ':'تنوين كسر',
   'ّ':'شدّة','ْ':'سكون','ٰ':'ألف مدّ'};
 const MADD_SET=new Set(['ا','و','ي','ۥ','ۦ','ٰ']);
-const stripMarks=s=>(s||'').replace(/[ً-ْٰۥۦ]/g,'');
+
+// The model's vocabulary is not only Arabic letters: its last eight symbols
+// (۪ ـ ٲ ڇ ں ۾ ۜ ؙ) are invented stand-ins for tajwid rules, and a couple of
+// others encode madd length by repetition. Telling a reciter to "pronounce the
+// letter ں" is meaningless, so they never reach the screen as letters.
+const RULE_GLYPHS=new Set(['۪','ـ','ٲ','ڇ','ں','۾','ۜ','ؙ']);
+// What each glyph actually MEANS. Derived from this app's own corpus, not
+// guessed: ں appears only on noon-saakin/tanwin before the ikhfa letters
+// (7607x), ڇ only on قبجدط carrying sukun (3826x), ۜ on exactly the two Hafs
+// sakt places, ۪ on مجر۪ىٰها and ٲ on ءَا٘5عجمى. Telling a reciter "you missed
+// the ikhfa" is the whole point of the app; printing ں at him is not.
+const RULE_NAME={
+  'ں':{ar:'الإخفاء', en:'ikhfāʾ',
+      tAr:'أَخفِ النون الساكنة أو التنوين بغُنّةٍ مقدارها حركتان، لا مُظهِرًا ولا مُدغِمًا.',
+      tEn:'Hide the noon/tanwin into a two-count nasal hum — neither a clear noon nor a merge.'},
+  '۾':{ar:'الإقلاب', en:'iqlāb',
+      tAr:'اقلِب النون الساكنة أو التنوين ميمًا مُخفاةً بغُنّةٍ قبل الباء.',
+      tEn:'Turn the noon/tanwin into a hidden meem with ghunnah before the bāʾ.'},
+  '۾م':{ar:'الإخفاء الشفوي', en:'ikhfāʾ shafawī',
+      tAr:'أَخفِ الميم الساكنة بغُنّةٍ عند الباء، مع إطباقٍ خفيفٍ للشفتين.',
+      tEn:'Hide the meem into a ghunnah before the bāʾ, lips lightly closed.'},
+  'ڇ':{ar:'القلقلة', en:'qalqala',
+      tAr:'قَلقِل الحرف الساكن (ق ط ب ج د) باهتزازةٍ خفيفةٍ دون تحريكه بحركة.',
+      tEn:'Give the silent ق ط ب ج د a light bounce — without adding a vowel.'},
+  'ۜ':{ar:'السكتة', en:'sakt',
+      tAr:'اسكُت سكتةً لطيفةً بلا تنفُّس، ثم أكمِل.',
+      tEn:'Pause briefly without taking a breath, then continue.'},
+  '۪':{ar:'الإمالة', en:'imāla',
+      tAr:'أَمِل الفتحة نحو الكسرة والألفَ نحو الياء.',
+      tEn:'Bend the fatha toward a kasra and the alif toward a yāʾ.'},
+  'ٲ':{ar:'التسهيل', en:'tas-hīl',
+      tAr:'سَهِّل الهمزة الثانية بين الهمزة والألف.',
+      tEn:'Ease the second hamza to a sound between hamza and alif.'},
+  'ؙ':{ar:'الإشمام', en:'ishmām',
+      tAr:'أَشِمَّ الضمّة بضمِّ الشفتين دون صوت.',
+      tEn:'Signal the damma by rounding the lips, without sound.'}
+};
+// ۾ is a meem-ghunnah before ba. It is IQLAB when it came from a noon or
+// tanwin and IKHFA SHAFAWI when it came from a meem; the Uthmani text marks
+// the first with ۢ (small high meem), which is exactly the distinction.
+function ruleOf(glyph, word){
+  if(glyph==='۾' && !(word||'').includes('ۢ')) return RULE_NAME['۾م'];
+  return RULE_NAME[glyph];
+}
+const stripMarks=s=>[...(s||'').replace(/[ً-ْٰۥۦ]/g,'')]
+  .filter(c=>!RULE_GLYPHS.has(c)).join('');
 const marksIn=s=>[...(s||'')].filter(c=>HARAKA_NAME[c]).map(c=>HARAKA_NAME[c]);
 const maddCount=s=>[...(s||'')].filter(c=>MADD_SET.has(c)).length;
+
+// ---- explanation language. Affects ONLY the generated feedback text — never
+// the Qur'anic text, which is always shown as-is. The toggle UI comes with the
+// settings screens; the strings are here so it is a wiring job, not a rewrite.
+let LANG = (()=>{ try{ return localStorage.getItem('muqri_lang')==='en'?'en':'ar'; }
+                 catch(_){ return 'ar'; } })();
+const EN = () => LANG==='en';
+const T  = (ar,en) => EN() ? en : ar;
+function setLang(l){
+  LANG = (l==='en') ? 'en' : 'ar';
+  try{ localStorage.setItem('muqri_lang', LANG); }catch(_){}
+  document.querySelectorAll('.langtog button').forEach(b=>
+    b.classList.toggle('on', b.dataset.l===LANG));
+  // Every surface that shows GENERATED text follows the language. The mushaf
+  // itself is untouched — it is always Arabic.
+  const d = EN() ? 'ltr' : 'rtl';
+  for(const id of ['errs','setBody','aboutBody','noteBody','askBody',
+                   'liveHint','selHint','tip']){
+    const el=document.getElementById(id);
+    if(el) el.dir=d;
+  }
+  // Redraw anything whose wording depends on the language. The Qur'anic text
+  // is never touched — only the generated explanations.
+  if(typeof paint==='function' && window.__lastState) paint(window.__lastState);
+  const sb=document.getElementById('setBack');
+  if(sb && sb.classList.contains('show') && typeof buildSettings==='function')
+    buildSettings();
+  const ab=document.getElementById('aboutBack');
+  if(ab && ab.classList.contains('show') && typeof buildAbout==='function')
+    buildAbout();
+  const nb=document.getElementById('noteBack');
+  if(nb && nb.classList.contains('show') && typeof buildNote==='function')
+    buildNote();
+}
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest && ev.target.closest('.langtog button');
+  if(b){ ev.preventDefault(); ev.stopPropagation(); setLang(b.dataset.l); }
+},true);
+const HARAKA_EN={
+  'َ':'fatha','ُ':'damma','ِ':'kasra',
+  'ً':'tanwin fath','ٌ':'tanwin damm','ٍ':'tanwin kasr',
+  'ّ':'shadda','ْ':'sukun','ٰ':'alif madd'};
+const marksInEn=s=>[...(s||'')].filter(c=>HARAKA_EN[c]).map(c=>HARAKA_EN[c]);
+const LETTER_TIP_EN={
+  'ض':'heavy — side of the tongue against the upper molars',
+  'ص':'heavy, with the tongue pressed against the palate',
+  'ط':'heavy, emphatic and plosive',
+  'ظ':'heavy — tongue tip against the edge of the front teeth',
+  'ق':'from the back of the tongue; heavy and plosive',
+  'خ':'from the upper throat; heavy',
+  'غ':'from the upper throat; heavy',
+  'ع':'from the middle of the throat, without straining',
+  'ح':'from the middle of the throat, a clear whisper',
+  'ه':'from the deepest part of the throat, a light whisper',
+  'ر':'rolled, without over-trilling it',
+  'ذ':'tongue tip against the edge of the front teeth (not a daal)',
+  'ث':'tongue tip against the edge of the front teeth (not a seen)',
+  'ء':'a clean hamza from the deepest part of the throat'};
 
 // Short tajwīd hint for the trickier letters (articulation cues).
 const LETTER_TIP={
@@ -573,23 +876,72 @@ const LETTER_TIP={
 // The reason WITHOUT the word prefix (side panel already shows the word).
 function errorReason(e){
   const exp=e.expected||'', heard=e.heard||'';
+  // Nothing at all aligned to this word — it was selected and then not
+  // recited. Saying "check the letters" would be misleading.
+  if(e.kind==='missing')
+    return T('لم تُسمَع هذه الكلمة — أعِد قراءتها',
+             'This word was not heard — recite it again');
   if(e.kind==='vowel'){
-    const em=marksIn(exp), hm=marksIn(heard);
+    const em=EN()?marksInEn(exp):marksIn(exp), hm=EN()?marksInEn(heard):marksIn(heard);
     if(em.length||hm.length)
-      return `الحركة: الصواب ${em.join('، ')||'—'}`+
-             ` وأنت نطقت ${hm.join('، ')||'—'}`;
-    return 'راجِع الحركة / التشكيل';
+      return EN()
+        ? `Harakah: should be ${em.join(', ')||'—'} but you said ${hm.join(', ')||'—'}`
+        : `الحركة: الصواب ${em.join('، ')||'—'} وأنت نطقت ${hm.join('، ')||'—'}`;
+    return T('راجِع الحركة / التشكيل','Check the harakah (vowel marks)');
   }
-  if(e.kind==='madd')
-    return 'المدّ: '+(maddCount(heard)<maddCount(exp)?'طوِّل المدّ':'أَقصِر المدّ');
-  // shape / articulation
-  const el=stripMarks(exp), hl=stripMarks(heard);
-  if(el){
-    let msg=`انطِق حرف «${el}» بوضوح`+(hl?` (سُمِع «${hl}»)`:'');
-    if(el.length===1&&LETTER_TIP[el]) msg+=` — ${LETTER_TIP[el]}`;
+  if(e.kind==='madd'){
+    // The model encodes madd LENGTH by repeating the madd letter, so the count
+    // of repeats IS the number of harakat. Saying "4 harakat, you gave 2" is
+    // the same fact the raw "ۦۦۦۦ ← ۦۦ" carried, in the language a reciter
+    // actually uses. Never show the repeated letters themselves.
+    const want=maddCount(exp), got=maddCount(heard);
+    const har=n=> n===1?'حركة':(n===2?'حركتان':(n<=10?n+' حركات':n+' حركة'));
+    if(want&&got&&want!==got)
+      return EN()
+        ? `Madd: hold it for ${want} ${want===1?'count':'counts'} — you gave ${got}`
+        : `المدّ: الصواب ${har(want)} وأنت مددت ${har(got)}`;
+    const shortened = got<want;
+    return EN()
+      ? 'Madd: '+(shortened?'lengthen the madd':'shorten the madd')
+      : 'المدّ: '+(shortened?'طوِّل المدّ':'أَقصِر المدّ');
+  }
+  // A tajwid rule the reciter missed outranks letter-by-letter advice: it is
+  // the actual mistake, and it has a name he can look up and practise.
+  for(const c of (exp||'')){
+    const r = RULE_GLYPHS.has(c) && ruleOf(c, e.word);
+    if(r) return EN() ? `${r.en.charAt(0).toUpperCase()+r.en.slice(1)} — ${r.tEn}`
+                      : `${r.ar} — ${r.tAr}`;
+  }
+  // shape / articulation.
+  // The model writes LENGTH by repeating a letter (ghunnah, madd), so a raw
+  // expected string looks like "غغغغغغ" or "ءننننننعمت". Those are not six
+  // ghayns and they must never be shown as such: collapse each run to one
+  // letter, then report the DISTINCT letters involved. And only say "letter"
+  // when it really is one — several wrong phonemes is a different sentence.
+  const letters = t=>{
+    const out=[];
+    for(const c of stripMarks(t)) if(c!==out[out.length-1]) out.push(c);
+    return [...new Set(out)];
+  };
+  const el=letters(exp), hl=letters(heard);
+  if(el.length===1){
+    let msg = EN()
+      ? `Pronounce the letter «${el[0]}» clearly`+(hl.length?` (heard «${hl.join('، ')}»)`:'')
+      : `انطِق حرف «${el[0]}» بوضوح`+(hl.length?` (سُمِع «${hl.join('، ')}»)`:'');
+    const tip = EN() ? LETTER_TIP_EN[el[0]] : LETTER_TIP[el[0]];
+    if(tip) msg+=` — ${tip}`;
     return msg;
   }
-  return 'غير واضح، أعِد النطق';
+  // Beyond three wrong letters the word was not really recited, and listing
+  // every letter is noise rather than teaching.
+  if(el.length>3)
+    return T('لم تُنطق الكلمة على وجهها — أعِد قراءتها متمهّلًا',
+             'The word was not recited correctly — read it again, slowly');
+  if(el.length>1)
+    return EN()
+      ? `Check these letters: ${el.join(', ')}`+(hl.length&&hl.length<=3?` (heard: ${hl.join(', ')})`:'')
+      : `راجِع نطق الحروف: ${el.join('، ')}`+(hl.length&&hl.length<=3?` (سُمِع: ${hl.join('، ')})`:'');
+  return T('غير واضح، أعِد النطق','Unclear — say it again');
 }
 
 // Full sentence with the word, for the bottom bars / tips.
@@ -607,6 +959,10 @@ async function send(f32){
       $('st').textContent=r.error.slice(0,40);
       $('st').className='badge err';
       if(S.live) setLiveHint(r.error.slice(0,60),'err');
+    } else if(r&&r.elsewhere){
+      // The phrase was not on the open page, but it WAS found in the mushaf.
+      // Saying "unclear" to a perfectly good recitation is the wrong answer.
+      showElsewhere(r.elsewhere);
     } else if(r&&r.skipped&&(r.reason==='unclear'||r.reason==='no placement')){
       if(S.live){$('st').textContent='لم يُتعرّف · unclear';
                  $('st').className='badge';
@@ -713,11 +1069,19 @@ function stopReferenceAudio(){
 }
 
 async function getReferenceAudio(aya){
-  if(REF_AUDIO.cache[aya]) return REF_AUDIO.cache[aya];
+  // Key the cache by RECITER as well as ayah. Keyed by ayah alone, a switch
+  // replayed the previous voice from this cache.
+  const slug=($('reciter')||{}).value||'';
+  const key=slug+':'+aya;
+  if(REF_AUDIO.cache[key]) return REF_AUDIO.cache[key];
   const response=await fetch('/reference_audio?aya='+encodeURIComponent(aya));
   const data=await response.json();
   if(!response.ok||data.error) throw new Error(data.error||'reference unavailable');
-  REF_AUDIO.cache[aya]=data;
+  // The server says who it actually served. If that is not who is selected,
+  // the answer is stale — do not cache it and do not play it.
+  if(data.reciter && slug && data.reciter!==slug)
+    throw new Error('reciter changed mid-request');
+  REF_AUDIO.cache[key]=data;
   return data;
 }
 
@@ -795,10 +1159,25 @@ async function playSelection(){
     return playClipSequence(urls,sig);
   }
 
-  // Tajweed (Husary): play each ayah's slice in order, one after another.
+  // Not cached yet? Ask how much to fetch BEFORE playing. Downloading a whole
+  // surah is minutes of network, so it is offered at the moment it is
+  // relevant -- when you ask to hear something that is not on disk yet.
+  if(await needsDownload(spans)){
+    const choice=await askDownloadScope();
+    if(choice==='cancel') return;
+    if(choice) await dlStart(choice, true);
+    // The dialog took seconds and the click that dismissed it may have landed
+    // on the page. Without restoring the selection the play button is hidden
+    // and there is no way to stop what is about to start.
+    if(selSig()!==sig) return;
+    drawSel();
+  }
+
+  // Tajweed: play each ayah's slice in order, one after another.
   const play=$('selPlay');
   play.disabled=true;play.textContent='تحميل… · Loading';
-  setBar('think','جاري تحميل تلاوة الحصري…');
+  setBar('think', EN() ? `Loading ${reciterName()}...`
+                       : `جاري تحميل تلاوة ${reciterName()}…`);
   REF_AUDIO.playing=true;
   let si=0;
   const finishAll=()=>{
@@ -841,8 +1220,11 @@ async function playSelection(){
       },40);
     }catch(err){
       stopReferenceAudio();
-      setBar('', navigator.onLine ? 'تعذر تشغيل تلاوة الحصري'
-                                  : 'اتصل بالإنترنت لتحميل التلاوة');
+      setBar('', navigator.onLine
+        ? (EN() ? `Could not play ${reciterName()}`
+                : `تعذر تشغيل تلاوة ${reciterName()}`)
+        : T('اتصل بالإنترنت لتحميل التلاوة',
+            'Connect to the internet to download the recitation'));
       updateReferenceAvailability();
     }
   };
@@ -1151,6 +1533,9 @@ async function submitAttempt(parts,sr){
         const fe=Object.assign({},f,{word:wel?wel.textContent.trim():''});
         setBar('live', explainError(fe)+' · أعِد', LOOP.attempts);
         drawSel();
+        // If a word came back wrong AND it is fused with a neighbour, the
+        // likely cause is that it was recited alone. Flash the seam.
+        flashJoinsForBadWords(bad);
       }
     }
   }catch(err){
@@ -1174,7 +1559,9 @@ function setListenMode(pron){
 $('segTaj').onclick=()=>{
   if(!S.pronMode) return;
   setListenMode(false);
-  showTip('التجويد: تلاوة الحصري بالترتيل وأحكام التجويد',3000);
+  showTip(EN()
+    ? `Tajweed: ${reciterName()} in tarteel, with cross-word tajweed rules`
+    : `التجويد: تلاوة ${reciterName()} بالترتيل وأحكام التجويد`, 3000);
 };
 $('segNorm').onclick=()=>{
   if(S.pronMode) return;
@@ -1290,6 +1677,460 @@ function stop(){
   $('livebar').classList.remove('show');
 }
 
+// ---------- download scope ----------
+// Fetching a whole surah is minutes of network on a long one, so the choice is
+// offered at the moment it matters: you pressed Listen and the audio for what
+// you selected is not on disk yet.
+let dlPoll=null, dlResolve=null;
+
+// Whoever is actually selected. Every message that mentions a reciter uses
+// this — half of them said "الحصري" no matter who was playing.
+let RECITER_NAMES={};
+function reciterName(){
+  const sel=$('reciter');
+  const slug=sel&&sel.value;
+  const n=RECITER_NAMES[slug];
+  if(!n) return T('القارئ','the reciter');
+  return EN() ? (n.en||n.ar||slug) : (n.ar||n.en||slug);
+}
+
+// Is any ayah in this selection missing its cached audio?
+async function needsDownload(spans){
+  try{
+    for(const sp of spans){
+      const r=await fetch('/reference_audio_status?aya='+sp.aya)
+                      .then(r=>r.json());
+      if(r && r.cached === false) return true;
+    }
+  }catch(_){}
+  return false;
+}
+
+// Show the dialog and wait for the answer: 'page' | 'surah' | 'cancel' | null
+// (null = play anyway without pre-caching).
+function askDownloadScope(){
+  $('askTitle').textContent=T('تنزيل التلاوة · Download recitation',
+                             'Download recitation');
+  $('askPage').textContent=T('هذه الصفحة · This page','This page');
+  $('askSurah').textContent=T('السورة كاملة · Whole surah','Whole surah');
+  $('askCancel').textContent=T('إلغاء · Cancel','Cancel');
+  const b=$('askBody');
+  b.dir=EN()?'ltr':'rtl';
+  b.textContent = EN()
+    ? 'This recitation is not saved yet. Download it so it plays without internet — how much?'
+    : 'هذه التلاوة غير محفوظة بعد. حمِّلها لتعمل دون إنترنت — أيّ جزء؟';
+  $('askBack').classList.add('show');
+  return new Promise(res=>{ dlResolve=res; });
+}
+function answerDownload(v){
+  $('askBack').classList.remove('show');
+  const r=dlResolve; dlResolve=null;
+  if(r) r(v);
+}
+function dlText(st){
+  const who=reciterName();
+  if(st.error) return T('تعذّر التنزيل: ','Download failed: ')+st.error;
+  if(!st.running && st.total && st.done>=st.total)
+    return EN() ? `Done — ${st.done} ayat of ${who} cached`
+                : `تم — حُفظت ${st.done} آية بصوت ${who}`;
+  if(st.running)
+    return EN() ? `Downloading ${who} — ${st.done} / ${st.total}...`
+                : `جارٍ تحميل تلاوة ${who} — ${st.done} / ${st.total}…`;
+  return EN()
+    ? 'Cache the reference recitation so it plays without internet. Which part?'
+    : 'احفظ التلاوة المرجعية لتعمل دون إنترنت. أيّ جزء؟';
+}
+async function dlRefresh(){
+  try{
+    const st=await fetch('/download').then(r=>r.json());
+    const b=$('askBody');
+    if(b){ b.dir=EN()?'ltr':'rtl'; b.textContent=dlText(st); }
+    if(!st.running && dlPoll){ clearInterval(dlPoll); dlPoll=null; }
+  }catch(_){}
+}
+// Start the download. `wait` keeps the dialog up and resolves only once the
+// fetch has finished, so playback begins with the audio actually present.
+async function dlStart(scope, wait){
+  try{
+    await fetch('/download',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({scope})});
+  }catch(_){ return; }
+  if(!wait){
+    if(dlPoll) clearInterval(dlPoll);
+    dlPoll=setInterval(dlRefresh,700);
+    dlRefresh();
+    return;
+  }
+  $('askBack').classList.add('show');
+  return new Promise(res=>{
+    const tick=async()=>{
+      let st={};
+      try{ st=await fetch('/download').then(r=>r.json()); }catch(_){}
+      const b=$('askBody'); if(b) b.textContent=dlText(st);
+      if(!st.running){
+        clearInterval(dlPoll); dlPoll=null;
+        setTimeout(()=>{ $('askBack').classList.remove('show'); res(); }, 400);
+      }
+    };
+    dlPoll=setInterval(tick,500);
+    tick();
+  });
+}
+$('askPage').onclick =()=>answerDownload('page');
+$('askSurah').onclick=()=>answerDownload('surah');
+$('askClose').onclick=$('askCancel').onclick=async()=>{
+  try{ await fetch('/download',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({cancel:true})}); }catch(_){}
+  if(dlPoll){ clearInterval(dlPoll); dlPoll=null; }
+  answerDownload('cancel');
+};
+$('askBack').addEventListener('click',ev=>{
+  if(ev.target!==$('askBack')) return;
+  // Swallow this click. Without it the same click reaches the mushaf, clears
+  // the selection, and takes the Stop button away with it.
+  ev.preventDefault(); ev.stopPropagation();
+  answerDownload('cancel');
+});
+
+// Escape always stops playback. Whatever else is on screen, there is a way out.
+document.addEventListener('keydown',ev=>{
+  if(ev.key!=='Escape') return;
+  if(REF_AUDIO.playing){
+    ev.preventDefault();
+    stopReferenceAudio();
+    setBar('', T('استمع ثم اقرأ…','Listen, then recite...'));
+  }
+});
+
+// ---------- join hints ----------
+// Words fused by tajwid (idgham, the linking of ٱللَّه after بِسْمِ, madd
+// munfasil) cannot be recited apart without changing their sound. The arrows
+// mark those seams; flashing them draws the eye when a single fused word was
+// selected, which is exactly when the reciter is about to get it wrong.
+// A word marked WRONG that is phonetically fused with its neighbour was very
+// likely not mispronounced at all — it was recited alone, and splitting a
+// fused pair changes the sound. Flash the seam so the reciter sees the cause
+// rather than just a red word.
+//
+// This fires AFTER a verdict, not on selection. Firing it on selection was
+// useless: drawSel() destroys and rebuilds the arrows on every change, so the
+// animation restarted forever and never played.
+function flashJoinHints(){
+  const arrows=document.querySelectorAll('.link');
+  if(!arrows.length) return;
+  arrows.forEach(a=>{
+    a.classList.remove('flash');
+    void a.offsetWidth;              // reflow, so the animation restarts
+    a.classList.add('flash');
+  });
+  setTimeout(()=>arrows.forEach(a=>a.classList.remove('flash')),1700);
+}
+
+// A word marked WRONG that is fused with a neighbour was very likely not
+// mispronounced — it was split from the word it joins to.
+//
+// The existing arrows only mark the EDGES of a selection, pointing at a
+// neighbour outside it. That is useless here: select a whole ayah and the bad
+// word is in the middle, with both its neighbours already selected, so there
+// is no edge to point at and no arrow is drawn at all. Mark the seam itself.
+function flashJoinsForBadWords(words){
+  if(!words || !words.length) return;
+  document.querySelectorAll('.link.seam').forEach(e=>e.remove());
+
+  const made=[];
+  const mkSeam=(el,cls)=>{
+    // Same red triangle as the edge hints, but placed at an INTERNAL seam:
+    // when the whole ayah is selected the bad word has no edge to hang an
+    // arrow on, so one is created here at the join itself.
+    const s=document.createElement('span');
+    s.className='link seam '+cls;
+    s.title=T('هذه الكلمة موصولة بجارتها · this word joins its neighbour',
+              'this word joins its neighbour');
+    return s;
+  };
+  for(const w of words){
+    if(w.status!=='bad') continue;
+    const a=ayahByNo(w.aya);
+    const L=a&&a.links&&a.links[w.word_idx];
+    const el=wEl(w.aya,w.word_idx);
+    if(!L||!el||!el.parentNode) continue;
+    // RTL: the PREVIOUS word sits to the RIGHT of this one, the NEXT to the
+    // LEFT. Each triangle must point AWAY from the bad word, at the neighbour
+    // it fuses with — that neighbour is what it should have been recited
+    // with. Pointing back at the bad word says nothing.
+    //
+    // .to-prev is a right-pointing triangle, so it goes on the right side
+    // (before this word in DOM order, which is further right in RTL).
+    if(L.prev && wEl(w.aya,w.word_idx-1)){
+      const s=mkSeam(el,'to-prev');
+      el.parentNode.insertBefore(s, el);
+      made.push(s);
+    }
+    // .to-next is a left-pointing triangle, so it goes on the left side.
+    if(L.next && wEl(w.aya,w.word_idx+1)){
+      const s=mkSeam(el,'to-next');
+      el.parentNode.insertBefore(s, el.nextSibling);
+      made.push(s);
+    }
+  }
+  if(!made.length) return;
+  made.forEach(s=>{ void s.offsetWidth; s.classList.add('flash'); });
+  // Three full seconds, as asked: long enough to notice mid-recitation.
+  setTimeout(()=>made.forEach(s=>s.remove()), 3000);
+}
+
+// ---------- reciters ----------
+// The reference recitation you hear when you press Listen. The list comes from
+// the server, which reads the same reciters.json the phone ships, so the two
+// apps offer the same voices. Each reciter's audio is cached in its own folder
+// server-side, so switching never mixes two voices up.
+async function loadRecitersList(){
+  const sel=$('reciter'); if(!sel) return;
+  try{
+    const r=await fetch('/reciters').then(r=>r.json());
+    const list=r.reciters||[];
+    if(!list.length) throw new Error('server returned no reciters');
+    RECITER_NAMES={};
+    for(const x of list) RECITER_NAMES[x.slug]={ar:x.ar,en:x.en};
+    sel.innerHTML=list.map(x=>
+      `<option value="${x.slug}"${x.slug===r.reciter?' selected':''}>`+
+      `${x.ar||x.slug}${x.en?' · '+x.en:''}</option>`).join('');
+    sel.onchange=async()=>{
+      const slug=sel.value;
+      try{
+        await fetch('/reciters',{method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({reciter:slug})});
+        localStorage.setItem('muqri_reciter',slug);
+      }catch(_){}
+      // Stop the old voice and forget its audio URLs. REF_AUDIO.cache holds
+      // {audio_url, segments} PER AYAH for whoever was selected when it was
+      // filled — leaving it meant pressing Listen replayed the previous
+      // reciter from cache while the new one downloaded underneath.
+      try{ if(typeof stopReferenceAudio==='function') stopReferenceAudio(); }catch(_){}
+      REF_AUDIO.cache={};
+      const st=$('st');
+      if(st){ st.textContent=T('تم تغيير القارئ','Reciter changed');
+              setTimeout(()=>checkHealth(),1200); }
+    };
+    // Re-apply the saved choice if the server started on a different one.
+    const saved=localStorage.getItem('muqri_reciter');
+    if(saved && saved!==r.reciter && list.some(x=>x.slug===saved)){
+      sel.value=saved; sel.onchange();
+    }
+  }catch(err){
+    // Never hide the control on failure. A missing dropdown looks like a
+    // feature that was never built; a visible one that says why is debuggable.
+    console.error('reciter list failed:', err);
+    sel.innerHTML='<option>القارئ غير متاح · reciters unavailable</option>';
+    sel.title=String(err&&err.message||err);
+  }
+}
+
+// ---------- settings / about / disclaimer ----------
+// Every knob here changes a verdict, so each carries a sentence saying what it
+// does. Names and defaults mirror engine.js DEFAULTS exactly, so a value that
+// suits you on the desktop can be typed into the phone and mean the same thing.
+const SET_SPEC=[
+  {g:{ar:'صرامة الحكم على الكلمة',en:'Word strictness'}},
+  {k:'passRate',t:'num',step:0.01,
+   ar:'نسبة الخطأ المسموحة',en:'Allowed error rate',
+   dAr:'نسبة الأصوات الخاطئة التي تُحتمل في الكلمة قبل عدّها خطأ. ٠٫٢٥ تعني رُبع أصوات الكلمة.',
+   dEn:'Share of a word’s phonemes that may be wrong before it counts as a mistake. 0.25 = a quarter.'},
+  {k:'strictVowel',t:'bool',
+   ar:'تشدّد في الحركات',en:'Strict vowels',
+   dAr:'أيّ حركة مُبدَلة تُسقِط الكلمة مباشرة. حركة واحدة خاطئة في كلمة طويلة نسبتها صغيرة، فلا تكفي النسبة وحدها لالتقاطها.',
+   dEn:'Any substituted harakah fails the word outright. One wrong vowel in a long word is a small fraction, so the rate alone cannot catch it.'},
+  {k:'strictLetter',t:'bool',
+   ar:'تشدّد في الحروف',en:'Strict letters',
+   dAr:'أيّ حرف مُبدَل يُسقِط الكلمة. بدون هذا كان خطأ واحد في كلمة من خمسة أصوات = ٢٠٪ فيمرّ تحت الحدّ.',
+   dEn:'Any substituted letter fails the word. Without it, one error in a five-phoneme word is 20% and slipped under the threshold.'},
+  {k:'harakaDrop',t:'num',step:1,
+   ar:'الحركات المحذوفة المسموحة',en:'Dropped vowels allowed',
+   dAr:'كم حركة يجوز ابتلاعها قبل عدّ ذلك خطأ في الحركات.',
+   dEn:'How many harakat may be swallowed before it counts as a vowel error.'},
+  {k:'maddLimit',t:'num',step:1,
+   ar:'أخطاء المدّ المسموحة',en:'Madd errors allowed',
+   dAr:'١ تعني أنّ أيّ خطأ في مقدار المدّ يُسقِط الكلمة.',
+   dEn:'1 means any madd-length error fails the word.'},
+  {g:{ar:'القراءة الحرّة (في أيّ موضع)',en:'Free placement'}},
+  {k:'placeTol',t:'num',step:0.01,
+   ar:'أقصى تكلفة للمطابقة',en:'Match tolerance',
+   dAr:'كم يجوز أن تختلف التلاوة عن الموضع قبل رفض وضعها هناك. الصفحة تعرض نحو ١٥٠٠ موضع محتمل، فأفضلها ليس دليلاً بذاته.',
+   dEn:'How far the recitation may differ before we refuse to place it. A page offers ~1500 candidate spots, so "best of those" is not evidence on its own.'},
+  {k:'placeMin',t:'num',step:1,
+   ar:'أقصر عبارة يمكن تحديد موضعها',en:'Shortest placeable phrase',
+   dAr:'بعدد الأصوات. الأقصر من ذلك يجد موضعاً مناسباً بالصدفة وحدها.',
+   dEn:'In phonemes. Anything shorter finds a plausible spot by luck alone.'},
+  {k:'placeMargin',t:'num',step:0.01,
+   ar:'فارق التميّز المطلوب',en:'Required margin',
+   dAr:'المطابقة الضعيفة يجب أن تتفوّق على أقرب منافس بهذا الفارق، وإلا لم نعرف أيّ موضع قصده القارئ.',
+   dEn:'A weak match must beat its nearest rival by this much, or we cannot tell which spot the reciter meant.'},
+  {k:'placeSure',t:'num',step:0.01,
+   ar:'حدّ المطابقة القويّة',en:'Strong-match threshold',
+   dAr:'المطابقة عند هذا الحدّ أو أدنى تقوم بنفسها ولو تكرّر النصّ. «فبأيّ آلاء ربّكما تكذّبان» تتكرّر ٣١ مرة في صفحتها، وتكرار النصّ ليس التباساً.',
+   dEn:'At or below this, a match stands on its own even where the text repeats. فبأي آلاء ربكما تكذبان repeats 31 times on its page; repetition is not ambiguity.'},
+  {k:'slack',t:'num',step:1,
+   ar:'مدى الاستباق في القراءة المتصلة',en:'Live look-ahead',
+   dAr:'كم صوتاً يُنظر إليها أمام الموضع الحالي أثناء القراءة المتصلة.',
+   dEn:'How many phonemes to look ahead of the current position during continuous reading.'}
+];
+let SETCFG=null, SETDEF=null;
+
+async function loadSettings(){
+  try{
+    const r=await fetch('/settings').then(r=>r.json());
+    SETCFG=r.config; SETDEF=r.defaults;
+  }catch(_){ SETCFG=SETCFG||{}; SETDEF=SETDEF||{}; }
+}
+function buildSettings(){
+  $('setTitle').textContent=T('الإعدادات · Settings','Settings · الإعدادات');
+  const rows=[];
+  for(const s of SET_SPEC){
+    if(s.g){ rows.push(`<div class="setgroup">${T(s.g.ar,s.g.en)}</div>`); continue; }
+    const v=(SETCFG&&SETCFG[s.k]!==undefined)?SETCFG[s.k]:SETDEF[s.k];
+    const ctl = s.t==='bool'
+      ? `<input type="checkbox" id="set_${s.k}" ${v?'checked':''}>`
+      : `<input type="number" id="set_${s.k}" step="${s.step}" value="${v}">`;
+    rows.push(`<div class="setrow">
+        <div class="lbl">${T(s.ar,s.en)}</div>${ctl}
+        <div class="desc">${T(s.dAr,s.dEn)}</div></div>`);
+  }
+  $('setBody').innerHTML=rows.join('');
+  $('setSave').textContent=T('حفظ · Save','Save');
+  $('setReset').textContent=T('استعادة الافتراضي · Reset','Reset to defaults');
+}
+async function openSettings(){
+  if(!SETDEF) await loadSettings();
+  buildSettings();
+  $('setBack').classList.add('show');
+}
+function readSettings(){
+  const out={};
+  for(const s of SET_SPEC){
+    if(s.g) continue;
+    const el=$('set_'+s.k); if(!el) continue;
+    out[s.k]= s.t==='bool' ? el.checked : parseFloat(el.value);
+    if(s.t!=='bool' && !isFinite(out[s.k])) delete out[s.k];
+  }
+  return out;
+}
+async function saveSettings(reset){
+  const body = reset ? {reset:true} : readSettings();
+  try{
+    const r=await fetch('/settings',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body)}).then(r=>r.json());
+    SETCFG=r.config; SETDEF=r.defaults;
+  }catch(_){}
+  if(reset) buildSettings(); else $('setBack').classList.remove('show');
+}
+
+function buildAbout(){
+  $('aboutTitle').textContent=T('عن التطبيق · About','About · عن التطبيق');
+  const dev = `
+    <div class="aboutsec"><h4>${T('المطوّر','Developer')}</h4>
+      <p><b>A.M.K.</b><br>
+      <a href="mailto:ahmedkhalaf1@yahoo.com">ahmedkhalaf1@yahoo.com</a><br>
+      <a href="https://github.com/nandxorandor" target="_blank"
+         rel="noopener">${T('زُر GitHub لمزيد من المشاريع',
+                            'Visit GitHub for more projects')}</a></p></div>`;
+  const lic = `
+    <div class="aboutsec"><h4>${T('الرخصة','License')}</h4>
+      <p>${T('شيفرة التطبيق مرخّصة برخصة MIT © 2026.',
+             'Application code is licensed under the MIT License © 2026.')}
+      ${T('أمّا المكوّنات الخارجية فتحتفظ برخصها الخاصة:',
+          'Third-party components keep their own licenses:')}</p>
+      <p>
+        <code>quran-muaalem</code> — ${T('نموذج النطق','pronunciation model')}
+        (obadx, arXiv:2509.00094)<br>
+        <code>quran-transcript</code> —
+        ${T('النصّ القرآني والرسم الصوتي','Quranic text &amp; phonetisation')}<br>
+        <code>onnxruntime</code> — ${T('تشغيل النموذج محلياً',
+                                       'local model inference')} (MIT)<br>
+        ${T('التلاوة المرجعية','Reference recitation')} — QUL / Tarteel<br>
+        ${T('الصوت كلمة‑بكلمة','Word-by-word audio')} — Apache-2.0<br>
+        ${T('خطّ مجمع الملك فهد','KFGQPC mushaf font')} —
+        ${T('بشروط المجمع','per KFGQPC terms')}
+      </p></div>
+    <div class="aboutsec"><h4>${T('الأذونات','Permissions')}</h4>
+      <p>${T('الميكروفون فقط، ولا يُرفع صوتك إلى أيّ خادم: النموذج يعمل على '+
+             'جهازك. يتّصل التطبيق بالإنترنت فقط لتنزيل التلاوة المرجعية.',
+             'Microphone only. Your audio is never uploaded — the model runs '+
+             'on your machine. The internet is used only to download the '+
+             'reference recitation.')}</p></div>`;
+
+  $('aboutBody').innerHTML = (EN() ? `
+    <div class="aboutsec"><h4>What this is</h4>
+      <p>Al-Muqri (المقرئ) listens to your recitation and marks each word
+      against the Quran Phonetic Script — vowels, madd length, and
+      articulation.</p></div>
+    <div class="aboutsec"><h4>How it judges</h4>
+      <p>Your audio becomes a phoneme string, aligned against the phonemes of
+      the words you selected. A word fails on a substituted vowel or letter, a
+      swallowed harakah, or a madd held for the wrong count. Strictness is
+      adjustable in Settings.</p></div>
+    <div class="aboutsec"><h4>It is not a teacher</h4>
+      <p>This is a practice aid. It can be wrong — it may mark a correct
+      recitation as an error, and it may miss a real one. It cannot replace a
+      qualified teacher granting ijāza.</p></div>` : `
+    <div class="aboutsec"><h4>ما هذا التطبيق</h4>
+      <p>المقرئ يستمع إلى تلاوتك ويحكم على كل كلمة بالرسم الصوتي القرآني:
+      الحركات، ومقادير المدّ، وصفات الحروف.</p></div>
+    <div class="aboutsec"><h4>كيف يحكم</h4>
+      <p>يُحوَّل صوتك إلى سلسلة أصوات تُقابَل بأصوات الكلمات التي اخترتها.
+      تسقط الكلمة بحركة مُبدَلة أو حرف مُبدَل أو حركة مبتلعة أو مدّ بمقدار
+      خاطئ. ودرجة التشدّد قابلة للضبط في الإعدادات.</p></div>
+    <div class="aboutsec"><h4>ليس معلّماً</h4>
+      <p>هذا معينٌ على المراجعة، وقد يُخطئ: قد يردّ تلاوةً صحيحة، وقد تفوته
+      زلّةٌ حقيقية. ولا يُغني عن شيخٍ مُجيز.</p></div>`) + dev + lic;
+  $('aboutBody').dir = EN() ? 'ltr' : 'rtl';
+  $('aboutOk').textContent=T('تمام · OK','OK');
+}
+function buildNote(){
+  $('noteBody').innerHTML = EN() ? `
+    <p>Al-Muqri grades pronunciation with a model. It makes mistakes — it can
+    mark a correct recitation wrong, and it can miss a real error.</p>
+    <p>Use it to find places worth checking, not as a verdict. It cannot
+    replace a qualified teacher.</p>` : `
+    <p>المقرئ يحكم على النطق بنموذجٍ آليّ، وهو يُخطئ: قد يردّ تلاوةً صحيحة،
+    وقد تفوته زلّةٌ حقيقية.</p>
+    <p>فاجعله دليلاً على مواضع تستحقّ المراجعة، لا حُكماً قاطعاً؛ ولا يُغني
+    عن شيخٍ متقن.</p>`;
+  $('noteOk').textContent=T('فهمت · Understood','Understood');
+  $('noteHideTxt').textContent=T('لا تُظهر هذا مجدداً','Don’t show again');
+}
+function maybeShowNote(){
+  let seen=false;
+  try{ seen = localStorage.getItem('muqri_note_seen')==='1'; }catch(_){}
+  if(seen) return;
+  buildNote();
+  $('noteBack').classList.add('show');
+}
+
+$('settingsBtn').onclick=openSettings;
+$('setClose').onclick=()=>$('setBack').classList.remove('show');
+$('setSave').onclick=()=>saveSettings(false);
+$('setReset').onclick=()=>saveSettings(true);
+$('aboutBtn').onclick=()=>{buildAbout();$('aboutBack').classList.add('show');};
+$('aboutClose').onclick=()=>$('aboutBack').classList.remove('show');
+$('aboutOk').onclick=()=>$('aboutBack').classList.remove('show');
+$('noteOk').onclick=()=>{
+  if($('noteHide').checked){ try{ localStorage.setItem('muqri_note_seen','1'); }catch(_){} }
+  $('noteBack').classList.remove('show');
+};
+// Clicking the dimmed backdrop closes, but a click inside the panel must not.
+for(const id of ['setBack','aboutBack']){
+  $(id).addEventListener('click',ev=>{ if(ev.target===$(id)) $(id).classList.remove('show'); });
+}
+document.addEventListener('keydown',ev=>{
+  if(ev.key!=='Escape') return;
+  for(const id of ['setBack','aboutBack']) $(id).classList.remove('show');
+});
+$('sideClose').onclick=()=>$('panel').click();
+
 // ---------- health ----------
 async function checkHealth(){
   try{
@@ -1300,24 +2141,87 @@ async function checkHealth(){
       $('rec').disabled=false;
       return true;
     }
+    // There is no engine process any more — the model runs inside app.py via
+    // ONNX Runtime. So a failure here means the model FILE is missing, and
+    // telling the user to "start the engine" would send them nowhere.
     $('setup').classList.add('show');
     $('setup').innerHTML=`
-      <b style="color:var(--bad)">المحرك غير مشغّل · engine not running</b><br><br>
-      شغّل التطبيق هكذا:<br>
-      <code>python run.py</code><br><br>
-      <span style="color:var(--muted)">engine (8000): ${h.engine?'✓':'✗'}</span>`;
-    $('st').textContent='الخوادم متوقفة';$('st').className='badge err';
+      <b style="color:var(--bad)">النموذج غير جاهز · model not ready</b><br><br>
+      جهّز النموذج مرة واحدة:<br>
+      <code>python tools/export_fp32_dynamic.py</code><br><br>
+      <span style="color:var(--muted)">${(h.error||'').slice(0,200)}</span>`;
+    $('st').textContent='النموذج غير جاهز';$('st').className='badge err';
     $('rec').disabled=true;
     return false;
   }catch(e){return false;}
 }
 
-// ---------- wiring ----------
+// ---------- recite anywhere in the mushaf ----------
+// The server searched the whole Qur'an because the phrase did not fit the open
+// page. Report WHERE it was found and how it went, and offer to jump there —
+// but never move the page under the reciter without asking.
+function showElsewhere(e){
+  const nbad=(e.words||[]).filter(w=>w.status==='bad').length;
+  const n=(e.words||[]).length;
+  const ayat=[...new Set((e.words||[]).map(w=>w.aya))];
+  const where = EN()
+    ? `surah ${e.sura}, ayah ${ayat.join('–')}`
+    : `سورة ${e.sura} · آية ${ayat.join('–')}`;
+  const verdict = !n ? T('لم تُقيَّم','not graded')
+    : nbad ? (EN() ? `${nbad} of ${n} words need work`
+                   : `${nbad} من ${n} كلمات تحتاج مراجعة`)
+           : (EN() ? `all ${n} words correct` : `${n} كلمات صحيحة`);
+  $('st').textContent=T('موضع آخر','elsewhere');
+  $('st').className='badge';
+  if(S.live) setLiveHint(`${T('أنت تقرأ في','you are reading')} ${where} — ${verdict}`,
+                         nbad?'err':'');
+  S.elsewhere=e;
+  goElsewhere(e);
+}
+
+// Follow the reciter. Finding the passage and then leaving him staring at a
+// page he is not reading was the wrong half of the feature.
+let goingElsewhere=false;
+async function goElsewhere(e){
+  if(goingElsewhere||!e.sura||!(e.words||[]).length) return;
+  const aya=e.words[0].aya;
+  // already looking at it? then there is nothing to do
+  if(+$('sura').value===e.sura){
+    const [f,t]=pageRange();
+    if(aya>=f&&aya<=t) return;
+  }
+  goingElsewhere=true;
+  try{
+    $('sura').value=e.sura;
+    await fillAyat();
+    if(S.ranges&&S.ranges.length){
+      const i=S.ranges.findIndex(r=>aya>=r.from&&aya<=r.to);
+      if(i>=0) $('pageSel').value=i+1;
+    }else{
+      $('pageSel').value=Math.max(1,Math.ceil(aya/S.pageSize));
+    }
+    updatePgButtons();
+    await loadPage();
+    // Re-apply the verdict: loading a page resets the session, so without this
+    // the words he just recited would come back blank.
+    const st=await fetch('/mark',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({words:e.words})}).then(r=>r.json());
+    if(st&&st.state) paint(st);
+  }catch(_){}
+  goingElsewhere=false;
+}
 $('rec').onclick=()=>S.live?stop():start();
+
+// ---------- wiring ----------
 $('liveStop').onclick=stop;
 $('clr').onclick=async()=>{
   const r=await fetch('/reset',{method:'POST'}).then(r=>r.json());paint(r);};
-$('panel').onclick=()=>$('side').classList.toggle('open');
+$('panel').onclick=()=>{
+  const open=$('side').classList.toggle('open');
+  // Opening the panel means you have seen them; stop nagging.
+  if(open){ S.seenErrN=S.lastErrN||0; $('panel').classList.remove('unseen'); }
+};
 
 // Verse text size (persisted).
 S.vs=parseFloat(localStorage.getItem('vs'))||1;
@@ -1354,11 +2258,15 @@ $('nextPg').onclick=()=>{
 };
 
 (async function boot(){
+  setLang(LANG);              // reflect the saved choice on the toggle
   fillSuras();
   await fillAyat();
   await loadPage();
   await checkHealth();
+  await loadSettings();
+  await loadRecitersList();
   positionSide();
+  maybeShowNote();
   setInterval(checkHealth,8000);
 })();
 </script>

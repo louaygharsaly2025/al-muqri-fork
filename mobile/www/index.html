@@ -772,7 +772,12 @@ loadSettings();
     const words=[];
     for(const sp of spans){
       const t=TARGET_AYAH[sura+':'+sp.aya]; if(!t) continue;
-      for(const r of MuqriEngine.judgeSelection(t.phonemes,t.spans,heard,sp.from,sp.to)){
+      // t.edges (from tools/gen_edges.py) undoes the connected form at the
+      // selection's two outer edges. Without it judgeSelection falls back to
+      // the old one-haraka heuristic, which failed 24% of CORRECT isolated
+      // recitations — the head of a span can carry several phonemes of the
+      // previous word (madd repeats, idgham gemination), not just one haraka.
+      for(const r of MuqriEngine.judgeSelection(t.phonemes,t.spans,heard,sp.from,sp.to,t.edges)){
         const key=sp.aya+':'+r.word_idx;
         // Every attempt is judged fresh: a word that was green stays under test
         // and will turn red if this attempt is actually wrong. (Silent/noise

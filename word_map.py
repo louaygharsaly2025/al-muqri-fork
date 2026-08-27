@@ -32,6 +32,58 @@ import os
 import sys
 
 
+# quran-transcript raises KeyError computing MADD AL-LEEN at waqf when
+# madd_alleen_len is 2. Eight ayat are affected, every one of them ending in a
+# leen letter stopped upon:
+#
+#     55:17 ٱلْمَغْرِبَيْنِ   90:8 عَيْنَيْنِ   90:9 وَشَفَتَيْنِ   90:10 ٱلنَّجْدَيْنِ
+#     106:1 قُرَيْشٍ  106:2 وَٱلصَّيْفِ  106:3 ٱلْبَيْتِ  106:4 خَوْفٍ
+#
+# That is the whole of سورة قريش. They were silently dropped from the page and
+# are absent from quran_targets.json, so both apps were missing them.
+#
+# Raising madd_alleen_len to 6 phonetizes all eight (verified:
+# tools/diag_phonetizer.py). It is NOT applied globally -- 6 counts is one
+# valid reading of madd leen, not the only one, and switching everywhere would
+# quietly re-tune the target of every ayah that ends in leen. It is used ONLY
+# where the shipped settings fail, because an ayah that is present and
+# judgeable beats an ayah that is not there at all.
+_LEEN_FALLBACK = {'madd_alleen_len': 6, 'madd_aared_len': 6}
+
+
+def _with_leen_fallback(phonetizer, moshaf):
+    """A phonetizer that retries under the leen fallback when the library
+    raises. Returns (callable, used_fallback_flag_list)."""
+    used = []
+
+    def call(text, _moshaf=None, remove_spaces=True):
+        try:
+            return phonetizer(text, moshaf, remove_spaces=remove_spaces)
+        except Exception:
+            alt = _bump_leen(moshaf)
+            if alt is None:
+                raise
+            out = phonetizer(text, alt, remove_spaces=remove_spaces)
+            used.append(True)
+            return out
+
+    return call, used
+
+
+def _bump_leen(moshaf):
+    """A copy of `moshaf` with madd leen (and the aared it must not exceed)
+    raised to 6, or None if that cannot be built."""
+    try:
+        kw = {}
+        for f in ('rewaya', 'madd_monfasel_len', 'madd_mottasel_len',
+                  'madd_mottasel_waqf', 'madd_aared_len', 'madd_alleen_len'):
+            kw[f] = getattr(moshaf, f)
+        kw.update(_LEEN_FALLBACK)
+        return type(moshaf)(**kw)
+    except Exception:
+        return None
+
+
 def build_word_spans(uthmani, moshaf, phonetizer):
     """Map each word of an ayah to its [start, end) span in the ayah phonemes.
 
@@ -54,18 +106,23 @@ def build_word_spans(uthmani, moshaf, phonetizer):
     if not words:
         return '', []
 
-    full = phonetizer(uthmani, moshaf, remove_spaces=True).phonemes
+    # Retry under the leen fallback rather than let the ayah disappear.
+    ph_call, used_fallback = _with_leen_fallback(phonetizer, moshaf)
+
+    full = ph_call(uthmani, remove_spaces=True).phonemes
     n = len(words)
     L = len(full)
     if n == 1:
         return full, [(0, L)]
 
     # ---- measure cumulative end of each word ----
+    # A prefix may fail where the whole ayah succeeded (and vice versa), so
+    # each one gets the same fallback treatment. Before this, one bad prefix
+    # collapsed the boundary measurement for the entire ayah.
     cum = []
     for k in range(1, n + 1):
         try:
-            ph = phonetizer(' '.join(words[:k]), moshaf,
-                            remove_spaces=True).phonemes
+            ph = ph_call(' '.join(words[:k]), remove_spaces=True).phonemes
             cum.append(len(ph))
         except Exception:
             cum.append(cum[-1] if cum else 0)
@@ -178,9 +235,11 @@ def detect_links(uthmani, moshaf, phonetizer, full, spans):
     if n < 2:
         return out
 
+    ph_call, _used = _with_leen_fallback(phonetizer, moshaf)
+
     def ph(text):
         try:
-            return phonetizer(text, moshaf, remove_spaces=True).phonemes
+            return ph_call(text, remove_spaces=True).phonemes
         except Exception:
             return ''
 
@@ -218,39 +277,104 @@ def owner_of(spans, pos):
     return len(spans) - 1 if spans else -1
 
 
-# How close to a boundary still counts as "on the seam".
-SEAM = 0
+HARAKAT = set('ًٌٍَُِّْٰ')
 
 
-def owners_of(spans, pos, seam=SEAM):
-    """Words that could own `pos`.
-
-    With seam=0 only the owning word is returned, EXCEPT exactly on a boundary
-    character, where the previous word is included too -- a word-final harakah
-    is phonetically bound to the next word, so the boundary is genuinely
-    shared. A wider seam caused overlapping pairs to chain together and mark
-    an entire line red from a single mistake.
-    """
-    """Words that could own `pos`, including a neighbour if it sits on a seam.
+def owners_of(spans, pos, ch=None):
+    """Which word owns the phoneme at `pos`. `ch` is that phoneme, when known.
 
     A word-final harakah is phonetically bound to the following word, so the
-    phonetizer places it at the start of the NEXT word's span. Blaming one
-    word alone is wrong roughly half the time -- measured on real data, the
-    kasra ending مَـٰلِكِ lands at the first index of يَوْمِ. Both are returned
-    so the UI can mark both rather than confidently mark the wrong one.
+    phonetizer places it at the START of the next word's span -- measured on
+    real data, the kasra ending مَـٰلِكِ lands at the first index of يَوْمِ, and
+    الرحمٰنِ الرحيمِ slices as ["ءَررَحمَاان", "ِررَحِۦۦم"].
+
+    This used to return BOTH words on such a boundary, on the reasoning that
+    either attribution was defensible. In practice that reported one mistake
+    twice: reciting الرحمٰنُ produced the identical "الصواب كسرة وأنت نطقت ضمة"
+    on both words, when only the first was misread. The observation was right,
+    the resolution was not. A haraka sitting on a boundary belongs to the word
+    that ENDS there; anything else belongs to the word that starts there.
+
+    Callers that cannot supply `ch` keep the old both-words behaviour, since
+    without the character there is no way to tell the two cases apart.
     """
     if not spans:
         return []
     out = []
     for i, (a, b) in enumerate(spans):
         if a <= pos < b:
-            out.append(i)
-            # exactly ON the opening boundary: the previous word ends here
             if pos == a and i > 0:
-                out.insert(0, i - 1)
+                # exactly ON the opening boundary: the previous word ends here
+                if ch is not None:
+                    return [i - 1] if ch in HARAKAT else [i]
+                out.append(i - 1)      # legacy: caller gave us no character
+            out.append(i)
             break
     if not out:
         out = [owner_of(spans, pos)]
+    return out
+
+
+def derive_edges(solo, slice_):
+    """How to turn a word's CONNECTED slice into the form a reciter produces
+    when they start and stop on that word. Returns (hskip, head, tskip, tail).
+
+    A span's slice carries its neighbours' sounds at both ends -- the previous
+    word's final haraka, its madd repeats, gemination from idgham; and at the
+    tail, the next word's onset:
+
+        slice  ۦۦوَلَاا      solo  وَلَاا       -> hskip 2, head ''
+        slice  ممممِنه      solo  مِنه         -> hskip 3, head ''
+        slice  نںںںتَهُۥۥ   solo  ءِںںںتَهُۥۥ  -> hskip 1, head 'ءِ'
+        slice  مَاالِكِ     solo  مَاالِك      -> tskip 1, tail ''
+
+    Rather than guess at that with a rule ("drop one leading haraka"), align
+    the standalone phonemes against the slice and read the two ends off the
+    alignment. Measured on 6,439 multi-word runs: a target rebuilt from these
+    edges plus the connected interior matched an independent phonetization of
+    the whole phrase 98.4% of the time, and every miss was a word whose
+    standalone phonetization raised.
+
+    `solo` empty (the phonetizer raises on some isolated fragments) yields a
+    no-op, and the caller falls back to the older heuristic.
+    """
+    if not solo or not slice_:
+        return 0, '', 0, ''
+    from judging import edit_ops
+    ops, _dist = edit_ops(slice_, solo)
+    matches = [(ii, jj) for op, ii, jj in ops if op == 'match']
+    if not matches:
+        return 0, '', 0, ''
+    first_i, first_j = matches[0]
+    last_i, last_j = matches[-1]
+    return first_i, solo[:first_j], len(slice_) - 1 - last_i, solo[last_j + 1:]
+
+
+def edge_forms(uthmani, moshaf, phonetizer, full, spans):
+    """derive_edges for every word of an ayah.
+
+    Returns a list, one entry per word: [hskip, head, tskip, tail], or None
+    where the word's standalone phonemes could not be obtained. None means
+    "no exact correction available" and callers fall back to the heuristic.
+
+    detect_links already phonetizes every word on its own for the same ayah,
+    so on the desktop this costs nothing extra beyond what page building
+    already pays.
+    """
+    words = uthmani.split()
+    ph_call, _used = _with_leen_fallback(phonetizer, moshaf)
+    out = []
+    for i, w in enumerate(words):
+        if i >= len(spans):
+            break
+        try:
+            solo = ph_call(w, remove_spaces=True).phonemes
+        except Exception:
+            out.append(None)
+            continue
+        a, b = spans[i]
+        hskip, head, tskip, tail = derive_edges(solo, full[a:b])
+        out.append([hskip, head, tskip, tail])
     return out
 
 
@@ -343,16 +467,17 @@ def main():
     diff = [i for i, (x, y) in enumerate(zip(full, wrong)) if x != y]
     if diff:
         pos = diff[0]
-        cands = owners_of(spans, pos)
+        cands = owners_of(spans, pos, full[pos])
         print(f"\n  first difference at phoneme {pos}: "
               f"{full[pos]!r} -> {wrong[pos]!r}")
-        print(f"  candidate words: "
+        print(f"  flagged words: "
               + ", ".join(f"{i}:{words[i]!r}" for i in cands))
-        # The kasra ending مَـٰلِكِ sits exactly on the مالك/يوم seam, so
-        # either word is a defensible attribution; both get highlighted.
-        hit = 0 in cands
+        # The kasra ending مَـٰلِكِ sits exactly on the مالك/يوم seam. Both used
+        # to be flagged, which reported the one mistake twice; a haraka on a
+        # boundary belongs to the word that ENDS there, and only that word.
+        hit = cands == [0]
         print(f"  -> {'PASS' if hit else 'FAIL'}: "
-              f"{'مَـٰلِكِ is among the flagged words' if hit else 'missed مَـٰلِكِ'}")
+              f"{'مَـٰلِكِ alone is flagged' if hit else 'expected [0], got ' + str(cands)}")
         all_ok = all_ok and hit
 
     print("\n" + "=" * 72)

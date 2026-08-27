@@ -31,12 +31,37 @@ import traceback
 import requests
 from flask import Flask, request, jsonify, Response, send_file, url_for
 
-from word_map import build_word_spans, owners_of, detect_links
+# A Windows console is cp1252 by default and every diagnostic line below can
+# carry Arabic. An un-encodable character raised UnicodeEncodeError from inside
+# the request handler, so a judging call returned 500 instead of a verdict --
+# the app looked broken because of a print statement. run.py sets
+# PYTHONIOENCODING for the child it spawns and serve_local.py reconfigures
+# itself, but app.py is also run directly (tools, the frozen exe), so it has to
+# guard its own streams.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
+from word_map import build_word_spans, owners_of, detect_links, edge_forms
+import judging
+import muaalem_onnx
+import mushaf
+
+# Search the whole Qur'an when a phrase does not fit the open page. Costs a
+# ~4 MB JSON parse on first use and a couple of seconds per unplaced phrase.
+MUSHAF_SEARCH = os.getenv('MUSHAF_SEARCH', '1') != '0'
+from judging import (edit_ops, judge_span, new_tally, span_piece, tally_op,
+                     verdict, MADD)
 
 app = Flask(__name__)
 
 SAMPLE_RATE = 16000
 ENGINE = os.getenv('MUAALEM_ENGINE', 'http://127.0.0.1:8000')
+# Inference runs in-process through ONNX Runtime. The HTTP engine is kept
+# behind this switch purely so tools/validate_onnx.py can diff the two.
+USE_ENGINE = os.getenv('MUQRI_USE_ENGINE', '0') == '1'
 VERBOSE = os.getenv('VERBOSE', '1') != '0'
 
 # QUL's Husary ayah-by-ayah resource supplies the MP3 URL and professionally
@@ -54,6 +79,64 @@ else:
 REFERENCE_AUDIO_DIR = os.getenv(
     'REFERENCE_AUDIO_DIR', os.path.join(APP_DIR, 'reference_audio', 'husary'))
 
+# ---------------------------------------------------------------------------
+# Reciters. The phone has offered 13 since v6; the desktop was pinned to
+# Husary. Same catalogue file, so the two lists cannot drift apart, and the
+# cache is namespaced per reciter so switching never mixes two voices.
+# ---------------------------------------------------------------------------
+RECITERS_FILE = os.getenv(
+    'RECITERS_FILE', os.path.join(APP_DIR, 'mobile', 'www', 'reciters.json'))
+_reciters = None
+
+
+def load_reciters():
+    """[{slug, qul_id, en, ar}, ...]; Husary alone if the file is missing."""
+    global _reciters
+    if _reciters is not None:
+        return _reciters
+    out = [{'slug': 'husary', 'qul_id': QUL_HUSARY_RECITATION,
+            'en': 'Mahmoud Khalil Al-Husary', 'ar': 'محمود خليل الحصري'}]
+    try:
+        for path in (RECITERS_FILE,
+                     os.path.join(APP_DIR, 'reciters.json'),
+                     os.path.join(APP_DIR, 'future-releases',
+                                  'reciters-full-catalogue.json')):
+            if not os.path.exists(path):
+                continue
+            with open(path, encoding='utf-8') as f:
+                data = json.load(f)
+            got = [r for r in (data.get('reciters') or []) if r.get('slug')]
+            if got:
+                out = got
+                break
+    except Exception:
+        print(traceback.format_exc())
+    _reciters = out
+    return _reciters
+
+
+def reciter_info(slug):
+    for r in load_reciters():
+        if r.get('slug') == slug:
+            return r
+    return load_reciters()[0]
+
+
+def reciter_qul_id(slug):
+    return int(reciter_info(slug).get('qul_id') or QUL_HUSARY_RECITATION)
+
+
+def reciter_dir(slug):
+    """Cache folder for one reciter. Husary keeps the original path so the
+    audio already on disk is not orphaned by this change."""
+    if slug == 'husary':
+        return REFERENCE_AUDIO_DIR
+    safe = ''.join(c for c in slug if c.isalnum() or c in '-_')
+    return os.path.join(os.path.dirname(REFERENCE_AUDIO_DIR), safe or 'husary')
+
+
+_current_reciter = os.getenv('RECITER', 'husary')
+
 # Clean, independently-recorded single-word audio (harakat-perfect, no cross-word
 # tajweed merging) used by "Pronunciation mode". Files: <src>/<SSS>/SSS_AAA_WWW.opus
 # with 1-based word numbers.
@@ -67,14 +150,15 @@ WORD_BAD_RATE = float(os.getenv('WORD_BAD_RATE', '0.30'))
 # a word. Measured: kasra->fatha on مَـٰلِكِ is 1 bad phoneme out of 7 = 0.14,
 # which slipped under any sensible rate threshold. Vowel substitutions are
 # therefore flagged on their own.
-HARAKAT = set('\u064B\u064C\u064D\u064E\u064F\u0650\u0651\u0652\u0670')
+# Both sets now come from judging.py rather than being restated here, so the
+# desktop and the phone cannot come to disagree about what a vowel is.
 
 # Madd length is encoded as REPEATED symbols in the Quran Phonetic Script, so
 # holding a 4-count madd for 2 shows up as deleted repeats -- a small fraction
 # of a long word, invisible to a rate threshold. Since madd length is one of
 # the errors this tool exists to catch, repeated-symbol changes are flagged on
 # their own. These are the characters QPS repeats for elongation.
-MADD_CHARS = set('\u0627\u06E6\u06E5\u064A\u0648')
+MADD_CHARS = MADD
 # A chunk worse than this is not trusted to place at all.
 CHUNK_MAX_RATE = float(os.getenv('CHUNK_MAX_RATE', '0.60'))
 # If a single chunk marks more than this fraction of the words it touched as
@@ -258,6 +342,11 @@ def build_basmalah():
     phonemes, spans = build_word_spans(uthmani, get_moshaf(), quran_phonetizer)
     links = detect_links(uthmani, get_moshaf(), quran_phonetizer,
                          phonemes, spans)
+    try:
+        edges = edge_forms(uthmani, get_moshaf(), quran_phonetizer,
+                           phonemes, spans)
+    except Exception:
+        edges = None
     _basmalah_entry = {
         'aya': 0,
         'uthmani': uthmani,
@@ -265,6 +354,7 @@ def build_basmalah():
         'phonemes': phonemes,
         'spans': spans,
         'links': links,
+        'edges': edges,
         'is_basmalah': True,
         'audio_sura': 1,
         'audio_aya': 1,
@@ -294,12 +384,31 @@ def build_page(sura, start_aya, end_aya):
         try:
             uthmani = Aya(sura, n).get().uthmani
         except Exception:
+            print(f"  [page] {sura}:{n} HAS NO TEXT -- skipped")
+            print(traceback.format_exc())
             continue
+        # An ayah must NEVER vanish from the mushaf. This used to `continue` on
+        # a phonetizer error, which is how سورة الرحمن rendered ١٦ then ١٨ with
+        # ayah 17 simply absent and nothing logged. Fall back to the phonemes
+        # precomputed in quran_targets.json, and failing that show the ayah
+        # with no spans -- unjudgeable, but present and readable.
+        phonemes, spans = None, None
         try:
             phonemes, spans = build_word_spans(uthmani, moshaf, quran_phonetizer)
         except Exception:
+            print(f"  [page] {sura}:{n} phonetizer failed -- "
+                  f"falling back to quran_targets.json")
             print(traceback.format_exc())
-            continue
+        if not phonemes or len(spans or []) != len(uthmani.split()):
+            t = mushaf.target_for(sura, n)
+            if t and len(t.get('spans') or []) == len(uthmani.split()):
+                phonemes = t['phonemes']
+                spans = [tuple(s) for s in t['spans']]
+                print(f"  [page] {sura}:{n} using precomputed target "
+                      f"({len(spans)} words)")
+            elif not phonemes:
+                phonemes, spans = '', [(0, 0)] * len(uthmani.split())
+                print(f"  [page] {sura}:{n} SHOWN BUT NOT JUDGEABLE")
         try:
             links = detect_links(uthmani, moshaf, quran_phonetizer,
                                  phonemes, spans)
@@ -312,6 +421,13 @@ def build_page(sura, start_aya, end_aya):
         if VERBOSE:
             n_links = sum(1 for L in links if L.get('prev') or L.get('next'))
             print(f"  [links] {sura}:{n}  {n_links}/{len(links)} words linked")
+        try:
+            edges = edge_forms(uthmani, moshaf, quran_phonetizer,
+                               phonemes, spans)
+        except Exception:
+            print(f"  [edges] FAILED for {sura}:{n}")
+            print(traceback.format_exc())
+            edges = None
         entry = {
             'aya': n,
             'uthmani': uthmani,
@@ -319,6 +435,10 @@ def build_page(sura, start_aya, end_aya):
             'phonemes': phonemes,
             'spans': spans,
             'links': links,
+            # How to undo the connected form at a selection's outer edges.
+            # detect_links already phonetized every word alone, so this is
+            # nearly free here; Android reads the same values precomputed.
+            'edges': edges,
         }
         _ayah_cache[(sura, n)] = entry
         ayat.append(entry)
@@ -339,15 +459,16 @@ def page_for_client(page):
     }
 
 
-def reference_audio_paths(sura, aya):
-    """Paths for one locally cached Husary ayah."""
+def reference_audio_paths(sura, aya, slug=None):
+    """Paths for one locally cached ayah, per reciter."""
     stem = f'{sura:03d}{aya:03d}'
-    return (os.path.join(REFERENCE_AUDIO_DIR, f'{stem}.json'),
-            os.path.join(REFERENCE_AUDIO_DIR, f'{stem}.mp3'))
+    folder = reciter_dir(slug or _current_reciter)
+    return (os.path.join(folder, f'{stem}.json'),
+            os.path.join(folder, f'{stem}.mp3'))
 
 
-def load_cached_husary_audio(sura, aya):
-    metadata_path, _audio_path = reference_audio_paths(sura, aya)
+def load_cached_husary_audio(sura, aya, slug=None):
+    metadata_path, _audio_path = reference_audio_paths(sura, aya, slug)
     try:
         with open(metadata_path, encoding='utf-8') as source:
             data = json.load(source)
@@ -358,31 +479,36 @@ def load_cached_husary_audio(sura, aya):
     return data
 
 
-def write_husary_metadata(sura, aya, data):
-    os.makedirs(REFERENCE_AUDIO_DIR, exist_ok=True)
-    metadata_path, _audio_path = reference_audio_paths(sura, aya)
+def write_husary_metadata(sura, aya, data, slug=None):
+    metadata_path, _audio_path = reference_audio_paths(sura, aya, slug)
+    os.makedirs(os.path.dirname(metadata_path), exist_ok=True)
     temp_path = f'{metadata_path}.part'
     with open(temp_path, 'w', encoding='utf-8') as destination:
         json.dump(data, destination, ensure_ascii=False, separators=(',', ':'))
     os.replace(temp_path, metadata_path)
 
 
-def husary_audio_for_ayah(sura, aya):
-    """Return QUL Husary audio and normalized word timings for one ayah."""
-    key = (sura, aya)
+def husary_audio_for_ayah(sura, aya, slug=None):
+    """QUL audio + normalized word timings for one ayah, for one reciter.
+
+    The cache key carries the reciter, so switching voice never serves the
+    previous one's audio or its timings.
+    """
+    slug = slug or _current_reciter
+    key = (slug, sura, aya)
     with _husary_audio_lock:
         cached = _husary_audio_cache.get(key)
     if cached is not None:
         return cached
 
-    cached = load_cached_husary_audio(sura, aya)
+    cached = load_cached_husary_audio(sura, aya, slug)
     if cached is not None:
         with _husary_audio_lock:
             _husary_audio_cache[key] = cached
         return cached
 
     response = requests.get(
-        f"{QUL_API}/audio/ayah_segments/{QUL_HUSARY_RECITATION}",
+        f"{QUL_API}/audio/ayah_segments/{reciter_qul_id(slug)}",
         params={'surah': sura, 'from': aya}, timeout=12)
     response.raise_for_status()
     entry = (response.json().get('segments') or {}).get(f'{sura}:{aya}')
@@ -418,29 +544,30 @@ def husary_audio_for_ayah(sura, aya):
 
     result = {'audio_url': audio_url,
               'segments': sorted(segments, key=lambda s: s['word_idx'])}
-    write_husary_metadata(sura, aya, result)
+    write_husary_metadata(sura, aya, result, slug)
     with _husary_audio_lock:
         _husary_audio_cache[key] = result
     return result
 
 
-def audio_lock_for(sura, aya):
-    key = (sura, aya)
+def audio_lock_for(sura, aya, slug=None):
+    key = (slug or _current_reciter, sura, aya)
     with _reference_audio_locks_guard:
         return _reference_audio_locks.setdefault(key, threading.Lock())
 
 
-def cache_husary_audio(sura, aya):
+def cache_husary_audio(sura, aya, slug=None):
     """Download one ayah once, keeping a complete MP3 or no MP3 at all."""
-    data = husary_audio_for_ayah(sura, aya)
-    _metadata_path, audio_path = reference_audio_paths(sura, aya)
+    slug = slug or _current_reciter
+    data = husary_audio_for_ayah(sura, aya, slug)
+    _metadata_path, audio_path = reference_audio_paths(sura, aya, slug)
     if os.path.isfile(audio_path) and os.path.getsize(audio_path) > 1024:
         return data
 
-    with audio_lock_for(sura, aya):
+    with audio_lock_for(sura, aya, slug):
         if os.path.isfile(audio_path) and os.path.getsize(audio_path) > 1024:
             return data
-        os.makedirs(REFERENCE_AUDIO_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(audio_path), exist_ok=True)
         temp_path = f'{audio_path}.part'
         try:
             response = requests.get(data['audio_url'], stream=True, timeout=30)
@@ -461,16 +588,24 @@ def cache_husary_audio(sura, aya):
     return data
 
 
-def prefetch_reference_audio(sources, ticket):
-    """Cache only the latest opened page, stopping if the user moves on."""
+def prefetch_reference_audio(sources, ticket, slug):
+    """Cache only the latest opened page, for the CURRENT reciter.
+
+    The ticket alone was not enough: switching reciter left the previous
+    voice's job running, so it kept downloading underneath the new one. The
+    slug is checked too, and a job for a reciter that is no longer selected
+    stops immediately.
+    """
     for sura, aya in sources:
         with _reference_prefetch_lock:
             if ticket != _reference_prefetch_ticket:
                 return
+        if slug != _current_reciter:
+            return
         try:
-            cache_husary_audio(sura, aya)
+            cache_husary_audio(sura, aya, slug)
             if VERBOSE:
-                print(f'  [reference audio] cached {sura}:{aya}')
+                print(f'  [reference audio] cached {slug} {sura}:{aya}')
         except (OSError, requests.RequestException, ValueError) as exc:
             print(f'  [reference audio] cache paused at {sura}:{aya}: {exc}')
             return
@@ -491,40 +626,13 @@ def schedule_reference_audio(page):
         _reference_prefetch_ticket += 1
         ticket = _reference_prefetch_ticket
     threading.Thread(target=prefetch_reference_audio,
-                     args=(sources, ticket), daemon=True).start()
+                     args=(sources, ticket, _current_reciter),
+                     daemon=True).start()
 
 # ---------------------------------------------------------------------------
-# Diff
+# Alignment and scoring live in judging.py, which mirrors
+# mobile/www/engine.js. See tools/parity_test.py.
 # ---------------------------------------------------------------------------
-
-def edit_ops(a, b):
-    """Edit ops turning a into b, plus the distance."""
-    n, m = len(a), len(b)
-    dp = [[0] * (m + 1) for _ in range(n + 1)]
-    for i in range(n + 1):
-        dp[i][0] = i
-    for j in range(m + 1):
-        dp[0][j] = j
-    for i in range(1, n + 1):
-        ai = a[i - 1]
-        row, prow = dp[i], dp[i - 1]
-        for j in range(1, m + 1):
-            row[j] = (prow[j - 1] if ai == b[j - 1]
-                      else 1 + min(prow[j], row[j - 1], prow[j - 1]))
-    ops = []
-    i, j = n, m
-    while i > 0 or j > 0:
-        if (i > 0 and j > 0 and a[i - 1] == b[j - 1]
-                and dp[i][j] == dp[i - 1][j - 1]):
-            ops.append(('match', i - 1, j - 1)); i -= 1; j -= 1
-        elif i > 0 and j > 0 and dp[i][j] == dp[i - 1][j - 1] + 1:
-            ops.append(('replace', i - 1, j - 1)); i -= 1; j -= 1
-        elif i > 0 and dp[i][j] == dp[i - 1][j] + 1:
-            ops.append(('delete', i - 1, j)); i -= 1
-        else:
-            ops.append(('insert', i, j - 1)); j -= 1
-    ops.reverse()
-    return ops, dp[n][m]
 
 
 def scan_ayah(ref, heard, spans=None, stride=1):
@@ -674,26 +782,18 @@ def score_words(ayah, heard, start):
     seg = ref[start:best_end]
     ops, _d = edit_ops(seg, heard)
 
+    # No waqf/ibtidaa forgiveness here: this is CONTINUOUS recitation, the
+    # reciter is flowing through the seams rather than starting and stopping
+    # on them. engine.js judgeLive makes the same distinction.
     tally = {}
     for op, i, j in ops:
         pos = start + i
-        for w in owners_of(spans, pos):
-            t = tally.setdefault(w, {'ok': 0, 'bad': 0, 'exp': '', 'got': '',
-                                     'vowel': False, 'madd': 0})
-            if op == 'match':
-                t['ok'] += 1
-            else:
-                t['bad'] += 1
-                e_ch = seg[i] if i < len(seg) else ''
-                g_ch = heard[j] if j < len(heard) else ''
-                if op in ('replace', 'delete') and e_ch:
-                    t['exp'] += e_ch
-                if op in ('replace', 'insert') and g_ch:
-                    t['got'] += g_ch
-                if op == 'replace' and (e_ch in HARAKAT or g_ch in HARAKAT):
-                    t['vowel'] = True
-                if op in ('delete', 'insert') and (e_ch or g_ch) in MADD_CHARS:
-                    t['madd'] += 1
+        ch = ref[pos] if 0 <= pos < len(ref) else None
+        for w in owners_of(spans, pos, ch):
+            t = tally.setdefault(w, new_tally())
+            tally_op(t, op,
+                     seg[i] if i < len(seg) else '',
+                     heard[j] if j < len(heard) else '')
 
     out = []
     for w, t in tally.items():
@@ -705,17 +805,7 @@ def score_words(ayah, heard, start):
         covered = min(b, best_end) - max(a, start)
         if covered < (b - a) * 0.5:
             continue
-        rate = t['bad'] / total
-        madd_off = t['madd'] >= 1
-        bad = rate > WORD_BAD_RATE or t['vowel'] or madd_off
-        if not bad:
-            kind = 'ok'
-        elif rate > WORD_BAD_RATE:
-            kind = 'shape'
-        elif t['vowel']:
-            kind = 'vowel'
-        else:
-            kind = 'madd'
+        bad, kind, rate = verdict(t)
         out.append({
             'word_idx': w,
             'bad_rate': round(rate, 3),
@@ -882,7 +972,32 @@ def _extract(d):
 
 
 def predict(raw):
-    """Audio -> phonemes via the engine's /predict.
+    """Audio -> phonemes, in this process.
+
+    Was: a POST to quran-muaalem-engine on :8000, which had to be spawned
+    first, needed PyTorch + LitServe (a multi-GB install), and fetched its
+    weights from HuggingFace on first run. Now: one ONNX session run.
+
+    The switch was made only after tools/validate_onnx.py put real recitation
+    through both and diffed the phonemes. They agreed exactly on every file
+    the engine transcribed in full -- and on audio longer than about fifteen
+    seconds the ENGINE was silently truncating, returning a prefix that stops
+    mid-word. So this path is identical where the old one worked and correct
+    where it did not.
+
+    Set MUQRI_USE_ENGINE=1 to go back to the HTTP engine, which is what
+    tools/validate_onnx.py uses to compare the two.
+    """
+    if USE_ENGINE:
+        return _predict_engine(raw)
+    audio, _dur, _rms = read_wav(raw)
+    if audio is None or not len(audio):
+        return None
+    return muaalem_onnx.predict(audio)
+
+
+def _predict_engine(raw):
+    """The old HTTP path. Kept so the two can still be compared.
 
     The engine rejected `file` with:
         {"detail":[{"type":"missing","loc":["body","request"], ...}]}
@@ -977,12 +1092,251 @@ def fonts(fname):
 
 @app.route('/health')
 def health():
-    ok = False
+    """Is the model usable?
+
+    This used to ping the engine on :8000. There is no engine now -- the model
+    runs in this process -- so health means "the ONNX session can load". The UI
+    kept showing "engine not running" while judging correctly, because it was
+    still asking about a server that had been deleted.
+    """
+    if USE_ENGINE:
+        ok = False
+        try:
+            ok = requests.get(f"{ENGINE}/health", timeout=3).status_code == 200
+        except Exception:
+            pass
+        return jsonify({'engine': ok, 'engine_url': ENGINE, 'mode': 'engine'})
+
+    # First run: the weights are not shipped with the app, so they have to be
+    # fetched once. Do NOT do that inside this request -- 2.4 GB would hang the
+    # health poll for many minutes and the UI would show nothing at all. Start
+    # it on a worker and answer with progress, so the page can draw a bar.
+    if _model_missing():
+        _start_model_download()
+        st = muaalem_onnx.download_state()
+        return jsonify({'engine': False, 'mode': 'onnx', 'downloading': True,
+                        'pct': round(st['pct'], 1), 'done': st['done'],
+                        'total': st['total'], 'phase': st['phase'],
+                        'error': _model_dl['error']})
     try:
-        ok = requests.get(f"{ENGINE}/health", timeout=3).status_code == 200
+        muaalem_onnx.load()
+        return jsonify({'engine': True, 'mode': 'onnx',
+                        'model': os.path.basename(muaalem_onnx.MODEL_PATH)})
+    except Exception as exc:
+        return jsonify({'engine': False, 'mode': 'onnx', 'error': str(exc)})
+
+
+# ---- first-run model download ---------------------------------------------
+# The model is 2.4 GB and lives on a CDN, not in the installer. It is fetched
+# once, in the background, so the app is usable (reading, listening) while the
+# part that needs the model warms up.
+_model_dl = {'started': False, 'error': ''}
+_model_dl_lock = threading.Lock()
+
+
+def _model_missing():
+    try:
+        import model_fetch
+        return bool(model_fetch.missing(muaalem_onnx.APP_DIR))
     except Exception:
-        pass
-    return jsonify({'engine': ok, 'engine_url': ENGINE})
+        return False
+
+
+def _start_model_download():
+    with _model_dl_lock:
+        if _model_dl['started']:
+            return
+        _model_dl['started'] = True
+
+    def worker():
+        try:
+            import model_fetch
+            model_fetch.ensure(muaalem_onnx.APP_DIR,
+                               muaalem_onnx._download_progress)
+        except Exception as exc:
+            _model_dl['error'] = str(exc)
+            muaalem_onnx.DOWNLOAD['error'] = str(exc)
+            _model_dl['started'] = False        # allow a retry
+        finally:
+            muaalem_onnx.DOWNLOAD['active'] = False
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+_download_state = {'running': False, 'done': 0, 'total': 0,
+                   'scope': '', 'error': ''}
+_download_lock = threading.Lock()
+
+
+def _download_worker(pairs, slug):
+    for sura, aya in pairs:
+        with _download_lock:
+            if not _download_state['running']:
+                return
+        try:
+            cache_husary_audio(sura, aya, slug)
+        except Exception as exc:
+            with _download_lock:
+                _download_state['error'] = f'{sura}:{aya} {exc}'
+                _download_state['running'] = False
+            return
+        with _download_lock:
+            _download_state['done'] += 1
+    with _download_lock:
+        _download_state['running'] = False
+
+
+@app.route('/download', methods=['GET', 'POST'])
+def download():
+    """Pre-cache reference audio for the open page or the whole surah.
+
+    A long surah is minutes of network, so the UI asks which before starting
+    and this reports progress rather than blocking the request.
+    """
+    if request.method == 'GET':
+        with _download_lock:
+            return jsonify(dict(_download_state))
+
+    d = request.get_json(silent=True) or {}
+    scope = d.get('scope', 'page')
+    if d.get('cancel'):
+        with _download_lock:
+            _download_state['running'] = False
+        return jsonify(dict(_download_state))
+    if _page is None:
+        return jsonify({'error': 'no page'}), 400
+
+    sura = _page['sura']
+    if scope == 'surah':
+        from quran_transcript import Aya
+        n = 0
+        for i in range(1, 300):
+            try:
+                Aya(sura, i).get()
+                n = i
+            except Exception:
+                break
+        pairs = [(sura, a) for a in range(1, n + 1)]
+    else:
+        pairs = [(a.get('audio_sura', sura), a.get('audio_aya', a['aya']))
+                 for a in _page['ayat']]
+
+    with _download_lock:
+        if _download_state['running']:
+            return jsonify(dict(_download_state))
+        _download_state.update({'running': True, 'done': 0,
+                                'total': len(pairs), 'scope': scope,
+                                'error': ''})
+    threading.Thread(target=_download_worker,
+                     args=(pairs, _current_reciter), daemon=True).start()
+    with _download_lock:
+        return jsonify(dict(_download_state))
+
+
+@app.route('/reciters', methods=['GET', 'POST'])
+def reciters():
+    """List the reciters, or switch to one.
+
+    Reads the same mobile/www/reciters.json the phone ships, so the two lists
+    cannot drift. Switching clears the in-memory audio cache -- the files on
+    disk are per-reciter folders and stay put -- and re-primes the open page,
+    so the new voice is heard without reopening anything.
+    """
+    global _current_reciter
+    if request.method == 'POST':
+        d = request.get_json(silent=True) or {}
+        slug = (d.get('reciter') or '').strip()
+        if slug and any(r.get('slug') == slug for r in load_reciters()):
+            if slug != _current_reciter:
+                _current_reciter = slug
+                with _husary_audio_lock:
+                    _husary_audio_cache.clear()
+                # Stop anything still fetching the PREVIOUS voice. Without
+                # this the old reciter kept downloading underneath the new
+                # one -- the progress line named one reciter while a third
+                # was playing.
+                with _download_lock:
+                    _download_state['running'] = False
+                with _reference_prefetch_lock:
+                    _reference_prefetch_ticket += 1
+                if _page is not None:
+                    schedule_reference_audio(_page)
+        else:
+            return jsonify({'error': 'unknown reciter'}), 400
+    return jsonify({'reciter': _current_reciter,
+                    'reciters': [{'slug': r.get('slug'),
+                                  'ar': r.get('ar', ''),
+                                  'en': r.get('en', '')}
+                                 for r in load_reciters()]})
+
+
+@app.route('/mark', methods=['POST'])
+def mark():
+    """Apply an already-computed verdict to the page that is now open.
+
+    Used by "recite anywhere": the phrase was judged against a page found
+    elsewhere in the mushaf, and the UI then navigated here. Loading a page
+    resets the session, so without this the marks would be thrown away and the
+    reciter would see nothing for a passage he had just recited correctly.
+    """
+    if _page is None:
+        return jsonify({'error': 'no page'}), 400
+    d = request.get_json(silent=True) or {}
+    with session.lock:
+        for w in (d.get('words') or []):
+            try:
+                aya = int(w['aya'])
+                idx = int(w['word_idx'])
+            except (KeyError, TypeError, ValueError):
+                continue
+            ayah = next((a for a in _page['ayat'] if a['aya'] == aya), None)
+            if ayah is None or idx >= len(ayah['spans']):
+                continue
+            bad = w.get('status') == 'bad'
+            session.state[f"{aya}:{idx}"] = 'bad' if bad else 'good'
+            session.errors = [e for e in session.errors
+                              if not (e['aya'] == aya
+                                      and e['word_idx'] == idx)]
+            if bad:
+                session.errors.append({
+                    'aya': aya, 'word_idx': idx,
+                    'word': ayah['words'][idx],
+                    'expected': w.get('expected', ''),
+                    'heard': w.get('heard', ''),
+                    'bad_rate': 1.0, 'kind': w.get('kind', 'shape')})
+    return jsonify(session.snapshot())
+
+
+@app.route('/settings', methods=['GET', 'POST'])
+def settings():
+    """Read or change the judging strictness.
+
+    The phone keeps these in localStorage because judging runs in the browser.
+    Here judging runs in Python, so the browser posts them and judging.py holds
+    them. Same names, same defaults, same meanings as engine.js DEFAULTS --
+    tools/parity_test.py compares the two at their defaults, and a user who
+    tunes one app can tune the other to match.
+    """
+    if request.method == 'POST':
+        try:
+            body = request.get_json(force=True) or {}
+        except Exception:
+            return jsonify({'error': 'bad json'}), 400
+        if body.get('reset'):
+            judging.reset_config()
+        else:
+            clean = {}
+            for k, v in body.items():
+                if k not in judging.DEFAULTS:
+                    continue
+                d = judging.DEFAULTS[k]
+                try:
+                    clean[k] = bool(v) if isinstance(d, bool) else type(d)(v)
+                except (TypeError, ValueError):
+                    continue
+            judging.set_config(clean)
+    return jsonify({'config': judging.get_config(),
+                    'defaults': judging.DEFAULTS})
 
 
 @app.route('/reference_audio_status')
@@ -1019,9 +1373,12 @@ def reference_audio():
     source_sura = entry.get('audio_sura', _page['sura'])
     source_aya = entry.get('audio_aya', aya)
     try:
-        data = cache_husary_audio(source_sura, source_aya)
+        data = cache_husary_audio(source_sura, source_aya, _current_reciter)
         return jsonify({'audio_url': url_for('reference_audio_file',
-                                             sura=source_sura, aya=source_aya),
+                                             slug=_current_reciter,
+                                             sura=source_sura,
+                                             aya=source_aya),
+                        'reciter': _current_reciter,
                         'segments': data['segments'], 'cached': True})
     except (OSError, requests.RequestException, ValueError) as exc:
         print(f"  [reference audio] {exc}")
@@ -1029,8 +1386,20 @@ def reference_audio():
 
 
 @app.route('/reference_audio_file/<int:sura>/<int:aya>.mp3')
-def reference_audio_file(sura, aya):
-    _metadata_path, audio_path = reference_audio_paths(sura, aya)
+@app.route('/reference_audio_file/<slug>/<int:sura>/<int:aya>.mp3')
+def reference_audio_file(sura, aya, slug=None):
+    """One cached ayah, for one reciter.
+
+    The reciter is IN THE URL, and that is not decoration. This is served with
+    a one-year max-age, so without the slug the browser kept replaying the
+    previous reciter's file from its own HTTP cache after a switch -- the
+    server was never even asked. Clearing the app's cache could not fix it
+    because the stale copy lived in the browser.
+    """
+    slug = slug or _current_reciter
+    if not any(r.get('slug') == slug for r in load_reciters()):
+        return jsonify({'error': 'unknown reciter'}), 404
+    _metadata_path, audio_path = reference_audio_paths(sura, aya, slug)
     if not os.path.isfile(audio_path):
         return jsonify({'error': 'reference audio not cached'}), 404
     return send_file(audio_path, mimetype='audio/mpeg', conditional=True,
@@ -1125,6 +1494,32 @@ def state():
     return jsonify(session.snapshot())
 
 
+_mushaf_cache = {}
+_mushaf_cache_lock = threading.Lock()
+
+
+def _mushaf_lookup(heard, page):
+    """mushaf.find, memoised on the phoneme string.
+
+    The browser sends overlapping chunks, so one recitation arrives as three
+    near-identical POSTs (visible in the log as the same phrase judged three
+    times). Searching the whole Qur'an three times for one phrase is a couple
+    of wasted seconds each; the answer cannot differ.
+    """
+    key = (heard, page.get('sura') if page else None)
+    with _mushaf_cache_lock:
+        if key in _mushaf_cache:
+            return _mushaf_cache[key]
+    found = mushaf.find(heard, near_sura=page.get('sura') if page else None,
+                        near_aya=(page['ayat'][0]['aya']
+                                  if page and page.get('ayat') else None))
+    with _mushaf_cache_lock:
+        if len(_mushaf_cache) > 64:
+            _mushaf_cache.clear()
+        _mushaf_cache[key] = found
+    return found
+
+
 @app.route('/chunk', methods=['POST'])
 def chunk():
     if _page is None:
@@ -1151,6 +1546,32 @@ def chunk():
                         **session.snapshot()})
 
     res = session.apply(_page, heard)
+
+    # Recite anywhere in the mushaf. If this phrase did not actually land on
+    # the page that happens to be open, look for it in the whole Qur'an rather
+    # than discarding it.
+    #
+    # The trigger is NOT just 'skipped'. The common case is worse than that:
+    # the chunk gets forced onto the open page at a hopeless rate, is judged
+    # NOT AUTHORITATIVE, and quietly overwrites nothing -- so the reciter sees
+    # no feedback at all. Reciting فبأي آلاء ربكما تكذبان with الفاتحة open
+    # printed "aya 253 @223 rate=0.6 -> nothing overwritten" and never
+    # searched. Whenever nothing was committed, we have nothing to lose.
+    committed = (not res.get('skipped')) and res.get('reread')
+    if MUSHAF_SEARCH and not committed:
+        try:
+            found = _mushaf_lookup(heard, _page)
+        except Exception:
+            print(traceback.format_exc())
+            found = None
+        if found:
+            if VERBOSE:
+                nbad = sum(1 for w in found['words'] if w['status'] == 'bad')
+                print(f"  [{dur:.1f}s] elsewhere in the mushaf: "
+                      f"sura {found['sura']} page {found['key']} "
+                      f"cost={found['cost']} {nbad} bad")
+            return jsonify({'heard': heard, 'elsewhere': found,
+                            **session.snapshot()})
 
     if VERBOSE:
         if res.get('skipped'):
@@ -1188,30 +1609,26 @@ def judge_word(ref, heard, pass_rate):
     ops, dist = edit_ops(ref, heard)
     rate = dist / max(len(ref), len(heard), 1)
 
-    exp_s = got_s = ''
-    vowel = False
-    madd = 0
+    # Signals come from the shared accounting, so a wrong letter and a
+    # swallowed vowel count here exactly as they do per word. The THRESHOLD
+    # stays this function's own: it judges a whole utterance, not one word.
+    t = new_tally()
     for op, i, j in ops:
-        if op == 'match':
-            continue
-        e_ch = ref[i] if i < len(ref) else ''
-        g_ch = heard[j] if j < len(heard) else ''
-        if e_ch:
-            exp_s += e_ch
-        if g_ch:
-            got_s += g_ch
-        if op == 'replace' and (e_ch in HARAKAT or g_ch in HARAKAT):
-            vowel = True
-        if op in ('delete', 'insert') and (e_ch or g_ch) in MADD_CHARS:
-            madd += 1
+        tally_op(t, op,
+                 ref[i] if i < len(ref) else '',
+                 heard[j] if j < len(heard) else '')
+    exp_s, got_s = t['exp'], t['got']
+    vowel = t['vowel'] or t['hdrop'] >= judging.CFG['harakaDrop']
+    madd = t['madd']
+    letter = t['cons']
 
-    bad = rate > pass_rate or vowel or madd >= 1
+    bad = rate > pass_rate or vowel or letter or madd >= 1
     # A badly wrong word usually also differs in some harakah, so check the
     # overall rate FIRST -- otherwise a completely different word gets
     # reported as a mere vowel slip.
     if not bad:
         kind = 'ok'
-    elif rate > pass_rate:
+    elif rate > pass_rate or letter:
         kind = 'shape'
     elif vowel:
         kind = 'vowel'
@@ -1263,30 +1680,45 @@ def selection():
     if rms < 0.006:
         return jsonify({'ok': False, 'reason': 'silence'})
 
-    # One combined phoneme string across the selected spans + an owner map
+    # One combined phoneme string across the selected spans, plus a track
     # telling us, per phoneme, which (aya, word) it belongs to.
-    combined = ''
-    owner_map = []          # (aya, word) or None, per phoneme char
+    #
+    # The leading-haraka trim belongs to the FIRST span only: that is where
+    # the utterance actually begins. Later spans start at their own word 0,
+    # or continue speech the reciter never broke.
+    pieces = []
     order = []              # (aya, word) in selection order
     words_text = {}         # (aya, word) -> display word
     for aya_no, w_from, w_to in spans:
         ayah = next((a for a in _page['ayat'] if a['aya'] == aya_no), None)
         if ayah is None:
             continue
-        n_words = len(ayah['spans'])
+        ay_spans = [tuple(s) for s in ayah['spans']]
+        n_words = len(ay_spans)
         w_from = max(0, min(w_from, n_words - 1))
         w_to = max(w_from, min(w_to, n_words - 1))
-        a = ayah['spans'][w_from][0]
-        b = ayah['spans'][w_to][1]
-        combined += ayah['phonemes'][a:b]
-        for pos in range(a, b):
-            owners = [w for w in owners_of(ayah['spans'], pos)
-                      if w_from <= w <= w_to]
-            owner_map.append((aya_no, owners[0]) if owners else None)
+        pieces.append((ayah, ay_spans, aya_no, w_from, w_to))
         for w in range(w_from, w_to + 1):
             key = (aya_no, w)
             words_text[key] = ayah['words'][w]
             order.append(key)
+
+    combined = ''
+    track = []              # [(aya, word), ...] per phoneme char
+    head_exact = tail_exact = False
+    for n_span, (ayah, ay_spans, aya_no, w_from, w_to) in enumerate(pieces):
+        text, tr, he, te = span_piece(
+            ayah['phonemes'], ay_spans, w_from, w_to, ayah.get('edges'),
+            use_head=(n_span == 0),
+            use_tail=(n_span == len(pieces) - 1),
+            key=lambda w, _a=aya_no: (_a, w))
+        combined += text
+        track += tr
+        if n_span == 0:
+            head_exact = he
+        if n_span == len(pieces) - 1:
+            tail_exact = te
+    track.append([])        # somewhere for an append-at-the-end insert to land
 
     if not combined or not order:
         return jsonify({'ok': False, 'reason': 'empty selection'})
@@ -1302,28 +1734,9 @@ def selection():
     passed, kind, exp_s, got_s = judge_word(combined, heard, pass_rate)
 
     # per-word detail so each selected word can be coloured
-    ops, _dist = edit_ops(combined, heard)
-    tally = {}
-    for op, i, j in ops:
-        owner = owner_map[i] if 0 <= i < len(owner_map) else None
-        if owner is None:
-            continue
-        t = tally.setdefault(owner, {'ok': 0, 'bad': 0, 'exp': '', 'got': '',
-                                     'vowel': False, 'madd': 0})
-        if op == 'match':
-            t['ok'] += 1
-        else:
-            t['bad'] += 1
-            e_ch = combined[i] if i < len(combined) else ''
-            g_ch = heard[j] if j < len(heard) else ''
-            if e_ch:
-                t['exp'] += e_ch
-            if g_ch:
-                t['got'] += g_ch
-            if op == 'replace' and (e_ch in HARAKAT or g_ch in HARAKAT):
-                t['vowel'] = True
-            if op in ('delete', 'insert') and (e_ch or g_ch) in MADD_CHARS:
-                t['madd'] += 1
+    tally = judge_span(combined, track, heard,
+                       forgive_head=not head_exact,
+                       forgive_tail=('madd' if tail_exact else 'full'))
 
     results = []
     with session.lock:
@@ -1331,20 +1744,28 @@ def selection():
             aya_no, w = key
             t = tally.get(key)
             skey = f"{aya_no}:{w}"
-            if not t or (t['ok'] + t['bad']) < 2:
-                results.append({'aya': aya_no, 'word_idx': w,
-                                'status': 'unknown'})
+            # The user explicitly selected these words and recited them. If
+            # nothing aligned to a word, that is a failed attempt -- NOT "no
+            # information". Reporting 'unknown' here let a stale green survive
+            # a bad recitation.
+            if not t or (t['ok'] + t['bad']) == 0:
+                ayah = next((a for a in _page['ayat'] if a['aya'] == aya_no),
+                            None)
+                wa, wb = ayah['spans'][w] if ayah else (0, 0)
+                miss = {'aya': aya_no, 'word_idx': w, 'word': words_text[key],
+                        'expected': (ayah['phonemes'][wa:wb][:14]
+                                     if ayah else ''),
+                        'heard': '', 'bad_rate': 1.0, 'kind': 'missing'}
+                session.state[skey] = 'bad'
+                session.errors = [e for e in session.errors
+                                  if not (e['aya'] == aya_no
+                                          and e['word_idx'] == w)]
+                session.errors.append(miss)
+                results.append({'aya': aya_no, 'word_idx': w, 'status': 'bad',
+                                'kind': 'missing',
+                                'expected': miss['expected'], 'heard': ''})
                 continue
-            rate = t['bad'] / (t['ok'] + t['bad'])
-            bad = rate > pass_rate or t['vowel'] or t['madd'] >= 1
-            if not bad:
-                k = 'ok'
-            elif rate > pass_rate:
-                k = 'shape'
-            elif t['vowel']:
-                k = 'vowel'
-            else:
-                k = 'madd'
+            bad, k, rate = verdict(t)
             session.state[skey] = 'bad' if bad else 'good'
             session.errors = [e for e in session.errors
                               if not (e['aya'] == aya_no

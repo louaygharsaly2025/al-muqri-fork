@@ -21,7 +21,7 @@ android {
         // 6 and 7 were uploaded and rejected for 16 KB page alignment, and a
         // version code is reserved permanently once uploaded even if the
         // release is discarded. 8 is the build live on Play; 9 is this update.
-        versionCode 9
+        versionCode 10
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {

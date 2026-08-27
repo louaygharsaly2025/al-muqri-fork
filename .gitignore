@@ -72,3 +72,6 @@ al-muqri-mobile-handoff.zip
 
 # Editor backups
 *.bak
+
+# generated test corpus for tools/parity_test.py (rebuild with --rebuild)
+tools/parity_cases.json

@@ -1,15 +1,19 @@
 """
 AL-MUQRI (المقرئ) — one command to run everything.
 
-Starts all three pieces as child processes, waits for each to be ready, opens
-the browser, and shuts everything down cleanly on Ctrl+C.
+Starts the UI, opens the browser, and shuts down cleanly on Ctrl+C.
 
     conda run --live-stream -n quran_teacher python run.py
 
-Replaces the old three-terminal dance:
+There used to be three processes:
     quran-muaalem-engine   (port 8000, the model)
     quran-muaalem-app      (port 8001, search + correction)
-    app.py                 (port 5000, the UI)
+    app.py                 (the UI)
+
+The model now runs inside app.py via ONNX Runtime (muaalem_onnx.py), so only
+the UI is left. Build the model file once with:
+
+    python tools/export_fp32_dynamic.py
 """
 
 import os
@@ -148,38 +152,25 @@ def main():
     print("  AL-MUQRI  -  المقرئ")
     print("=" * 64)
 
-    # 1. engine (loads the model, slowest)
-    log('run', "starting engine...")
-    # The console script is what actually worked when run by hand, so try it
-    # FIRST. Output is not filtered: if it dies we need to see why.
-    engine_cmds = [
-        ['quran-muaalem-engine'],
-        [PY, '-m', 'quran_muaalem.engine.serve'],
-        [PY, '-c',
-         'from quran_muaalem.engine.serve import main; main()'],
-    ]
-    started = False
-    for cmd in engine_cmds:
-        log('run', f"trying: {' '.join(cmd)}")
-        spawn('engine', cmd, env={'PORT': str(ENGINE_PORT)})
-        if wait_for(f"http://127.0.0.1:{ENGINE_PORT}/health", 'engine',
-                    timeout=420):
-            started = True
-            break
-        log('run', "that attempt failed, trying next...")
-    if not started:
+    # There is no engine to start any more. Inference runs inside app.py
+    # through ONNX Runtime -- see muaalem_onnx.py. That removed a subprocess,
+    # a port, a 420-second startup wait, and the multi-GB PyTorch + LitServe
+    # install, and it fixed a bug the engine had: audio longer than about
+    # fifteen seconds came back truncated mid-word.
+    #
+    # MUQRI_USE_ENGINE=1 still routes app.py back to the HTTP engine, but you
+    # have to start it yourself; tools/validate_onnx.py is what that is for.
+    model = os.path.join(HERE, 'muaalem.fp32.onnx')
+    if not os.path.exists(model) and os.getenv('MUQRI_USE_ENGINE') != '1':
         log('run', "")
-        log('run', "ENGINE WOULD NOT START.")
-        log('run', "Run it by hand in another terminal to see the error:")
-        log('run', "    conda run --live-stream -n quran_teacher "
-                   "quran-muaalem-engine")
+        log('run', "MODEL NOT FOUND: muaalem.fp32.onnx")
+        log('run', "Build it once (needs torch, a few minutes):")
+        log('run', "    python tools/export_fp32_dynamic.py")
         return 1
 
-    # 3. the UI
     log('run', "starting UI...")
     spawn('ui', [PY, 'app.py'],
-          env={'PORT': str(UI_PORT),
-               'MUAALEM_ENGINE': f"http://127.0.0.1:{ENGINE_PORT}"},
+          env={'PORT': str(UI_PORT)},
           quiet_markers=('WARNING: This is a development server',
                          'Press CTRL+C', '* Running on', '* Debug mode',
                          '* Serving Flask', 'GET /health', 'GET /state'))

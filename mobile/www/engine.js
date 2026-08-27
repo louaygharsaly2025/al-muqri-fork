@@ -19,8 +19,25 @@
     placeMargin: 0.12,  // a WEAK best region must beat the next one by this
     placeSure: 0.15,    // at or below this cost a match is strong enough to
                         // stand on its own, repeats in the text notwithstanding
-    slack: 12           // live-mode alignment look-ahead
+    slack: 12,          // live-mode alignment look-ahead
+    // Length-aware trust, back-ported from app.py authoritative_rate_for.
+    // A flat threshold treats a 12-phoneme fragment and a 60-phoneme line as
+    // equally believable, but a short chunk could plausibly fit in several
+    // places, so it has to match more cleanly before it is trusted.
+    // Interpolated between these two at placeLongLen phonemes.
+    shortRate: 0.30,    // trust needed at placeMin phonemes
+    longRate: 0.38,     // trust needed at placeLongLen or more
+    placeLongLen: 40
   };
+
+  // How clean a match must be for a chunk of this length to be trusted.
+  // Mirrors app.py authoritative_rate_for.
+  function rateFor(n) {
+    if (n >= CFG.placeLongLen) return CFG.longRate;
+    if (n <= CFG.placeMin) return CFG.shortRate;
+    const t = (n - CFG.placeMin) / (CFG.placeLongLen - CFG.placeMin);
+    return CFG.shortRate + t * (CFG.longRate - CFG.shortRate);
+  }
   const CFG = Object.assign({}, DEFAULTS);
   function setConfig(c) {
     for (const k in DEFAULTS) if (c && c[k] !== undefined && c[k] !== null) CFG[k] = c[k];
@@ -107,51 +124,109 @@
     return []; // (fallback owner omitted; matches when spans are contiguous)
   }
 
-  // Judge a selection [wFrom..wTo] of one ayah. Mirrors app.py /selection.
-  //   phonemes: full ayah phoneme string;  spans: [[a,b],...] per word
-  //   heard: decoded phoneme string of the recitation
-  function judgeSelection(phonemes, spans, heard, wFrom, wTo) {
-    wFrom = Math.max(0, Math.min(wFrom, spans.length - 1));
-    wTo   = Math.max(wFrom, Math.min(wTo, spans.length - 1));
-    // The stored phonemes are the CONNECTED form of the whole ayah: the
-    // phonetizer assumes the reciter began at word 0 and stopped on the last
-    // word. A selection begins and ends somewhere else, so its two edges need
-    // the treatment the phonetizer would have applied there. Without this a
-    // correctly recited single word fails on its edges alone.
-    let a = spans[wFrom][0];
-    const b = spans[wTo][1];
-    // (1) A span starts with the PREVIOUS word's final haraka, which the
-    //     reciter never utters when starting here. Drop it.
-    if (HARAKAT.has(phonemes[a]) && a < b) a++;
-    const target = phonemes.slice(a, b);
+  // word_map.edge_forms entry for word w, or null when unavailable.
+  function edgeOf(edges, w) {
+    if (!edges || w < 0 || w >= edges.length || !edges[w]) return null;
+    const e = edges[w];
+    return [e[0] | 0, e[1] || "", e[2] | 0, e[3] || ""];
+  }
+
+  // One ayah's contribution to a selection: its text, and who owns it.
+  //
+  // The stored phonemes are the CONNECTED form of the whole ayah — the
+  // phonetizer assumes the reciter began at word 0 and stopped on the last
+  // word. A selection begins and ends somewhere else, so its two OUTER edges
+  // carry sounds the reciter never makes: the previous word's final haraka,
+  // its madd repeats, gemination from idgham, and at the tail the next word's
+  // onset. INTERIOR seams need no correction — they are connected speech and
+  // the reciter really does run them together.
+  //
+  // `edges` says exactly how much to cut off each outer edge and what to put
+  // back. Where it has no entry — the phonetizer raises on some isolated
+  // fragments — fall back to the older heuristic of dropping a single leading
+  // haraka, which is what this used to do everywhere.
+  //
+  // Returns { text, track, headExact, tailExact }; track holds one owner list
+  // per character of text, and the caller appends the trailing sentinel.
+  function spanPiece(phonemes, spans, wFrom, wTo, edges, useHead, useTail, key) {
+    let a = spans[wFrom][0], b = spans[wTo][1];
+    let head = "", tail = "", headExact = false, tailExact = false;
+
+    const he = useHead ? edgeOf(edges, wFrom) : null;
+    const te = useTail ? edgeOf(edges, wTo) : null;
+    const na = a + (he ? he[0] : 0);
+    const nb = b - (te ? te[2] : 0);
+    if (na < nb) {
+      if (he) { a = na; head = he[1]; headExact = true; }
+      if (te) { b = nb; tail = te[3]; tailExact = true; }
+    }
+    if (useHead && !headExact && a < b && HARAKAT.has(phonemes[a])) a++;
+
+    const first = key ? key(wFrom) : wFrom;
+    const last = key ? key(wTo) : wTo;
+    const track = [];
+    for (let i = 0; i < head.length; i++) track.push([first]);
+    for (let pos = a; pos < b; pos++) {
+      // This phoneme is INSIDE the selection's target, so a word the reciter
+      // actually said has to own it. ownersOf applies the connected-speech
+      // rule — a haraka at a span's start belongs to the word that ENDS there
+      // — which is right mid-ayah and wrong at a selection's edge, where no
+      // previous word is in scope: the reciter starts here, so the onset is
+      // theirs. Filtering those out instead of clamping charged the error to
+      // NOBODY and it went unreported (measured: 176 undetected vowel
+      // substitutions, 189 undetected dropped vowels).
+      const owners = [];
+      for (let w of ownersOf(spans, pos, phonemes[pos])) {
+        w = w < wFrom ? wFrom : (w > wTo ? wTo : w);
+        if (owners.indexOf(w) < 0) owners.push(w);
+      }
+      track.push(key ? owners.map(key) : owners);
+    }
+    for (let i = 0; i < tail.length; i++) track.push([last]);
+    return { text: head + phonemes.slice(a, b) + tail, track: track,
+             headExact: headExact, tailExact: tailExact };
+  }
+
+  // Tally every owner over one aligned utterance. Returns { owner: tally }.
+  //
+  // Edge forgiveness is a SAFETY NET for edges spanPiece could not correct
+  // exactly. Ibtidaa: starting here realises hamzat al-wasl, so a hamza or its
+  // haraka at the very front is correct, not extra. Waqf: stopping here
+  // silences the final vowel and may lengthen the madd before it.
+  //
+  // Where the edge WAS corrected exactly there is nothing left to forgive, and
+  // forgiving anyway would hide real mistakes — so the caller turns it off.
+  // The one exception is trailing madd: madd 'aarid is genuinely 2, 4 or 6
+  // counts at the reciter's discretion while the stored form commits to one
+  // (madd_aared_len=2), so an exact tail still forgives madd LENGTH but no
+  // longer forgives a wrong final vowel.
+  //
+  // Only vowels and madd letters are ever forgiven; a wrong CONSONANT at
+  // either edge still fails.
+  function judgeSpan(target, track, heard, forgiveHead, forgiveTail) {
     const ops = editOps(target, heard);
     const lastI = target.length - 1;
     const tally = {};
     for (const [op, ii, jj] of ops) {
-      const pos = a + ii;
-      // (2) Ibtidaa: starting here realises hamzat al-wasl, so a hamza or its
-      //     haraka at the very front of the recitation is correct, not extra.
-      // (3) Waqf: stopping here silences the final vowel and may lengthen the
-      //     madd before it, so haraka/madd differences on the last phoneme are
-      //     correct too. Only vowels and madd letters are forgiven — a wrong
-      //     consonant at either edge still fails.
+      const e = (ii >= 0 && ii < target.length) ? target[ii] : "";
+      const g = (jj >= 0 && jj < heard.length) ? heard[jj] : "";
       let forgiven = false;
       if (op !== "match") {
-        const e = target[ii], g = heard[jj];
-        if (op === "insert" && ii <= 0 && (g === "ء" || HARAKAT.has(g)))
+        if (forgiveHead && op === "insert" && ii <= 0 &&
+            (g === "ء" || HARAKAT.has(g))) {
           forgiven = true;
-        else if (ii >= lastI && (HARAKAT.has(e) || MADD.has(e) ||
-                                 HARAKAT.has(g) || MADD.has(g)))
-          forgiven = true;
+        } else if (forgiveTail && ii >= lastI) {
+          forgiven = forgiveTail === "madd"
+            ? (MADD.has(e) || MADD.has(g))
+            : (HARAKAT.has(e) || MADD.has(e) || HARAKAT.has(g) || MADD.has(g));
+        }
       }
-      for (const w of ownersOf(spans, pos, phonemes[pos])) {
-        if (w < wFrom || w > wTo) continue;
+      const owners = (ii >= 0 && ii < track.length) ? track[ii] : [];
+      for (const w of owners) {
         const t = tally[w] || (tally[w] = { ok: 0, bad: 0, exp: "", got: "", vowel: false, madd: 0, hdrop: 0, cons: false });
         if (op === "match" || forgiven) { t.ok++; }
         else {
           t.bad++;
-          const e = ii < target.length ? target[ii] : "";
-          const g = jj < heard.length ? heard[jj] : "";
           if (e) t.exp += e;
           if (g) t.got += g;
           if (op === "replace" && (HARAKAT.has(e) || HARAKAT.has(g))) t.vowel = true;
@@ -168,6 +243,20 @@
         }
       }
     }
+    return tally;
+  }
+
+  // Judge a selection [wFrom..wTo] of one ayah. Mirrors app.py /selection.
+  //   phonemes: full ayah phoneme string;  spans: [[a,b],...] per word
+  //   heard: decoded phoneme string of the recitation
+  //   edges: per-word [hskip, head, tskip, tail] from word_map.edge_forms
+  function judgeSelection(phonemes, spans, heard, wFrom, wTo, edges) {
+    wFrom = Math.max(0, Math.min(wFrom, spans.length - 1));
+    wTo   = Math.max(wFrom, Math.min(wTo, spans.length - 1));
+    const p = spanPiece(phonemes, spans, wFrom, wTo, edges, true, true, null);
+    const target = p.text;
+    const tally = judgeSpan(target, p.track.concat([[]]), heard,
+                            !p.headExact, p.tailExact ? "madd" : "full");
     const results = [];
     for (let w = wFrom; w <= wTo; w++) {
       const t = tally[w];

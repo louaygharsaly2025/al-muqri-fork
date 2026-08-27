@@ -15,12 +15,24 @@ cryptography==49.0.0          # self-signed HTTPS for LAN sharing (HTTPS=1)
 # Quran text, ayah data, and phonetic transcription
 quran-transcript==0.5.2
 
-# Pronunciation engine (quran-muaalem-engine).
-# NOTE: this pulls in PyTorch + LitServe — a large (multi-GB) download, and it
-# fetches its model weights from Hugging Face on first run.
-quran-muaalem==0.1.0
+# Pronunciation model, run in-process. Replaces quran-muaalem-engine, which
+# needed PyTorch + LitServe (a multi-GB install), had to be spawned on port
+# 8000 before the app could start, and downloaded its weights from Hugging
+# Face on first run. It also truncated audio longer than ~15 seconds.
+#
+# Needs muaalem.fp32.onnx next to app.py. Build it ONCE in an environment that
+# has torch and quran-muaalem (see below):
+#     python tools/export_fp32_dynamic.py
+onnxruntime==1.28.0
 
-# PyTorch is installed as a dependency of quran-muaalem. For a specific
-# CPU-only or CUDA build, install torch first from https://pytorch.org
-# e.g.  pip install torch --index-url https://download.pytorch.org/whl/cpu
-# torch==2.13.0
+# ---------------------------------------------------------------------------
+# BUILD-ONLY. Not needed to run the app, and deliberately not installed by
+# default -- this is the multi-GB half. Install these only when you need to
+# re-export the ONNX model:
+#
+#     pip install quran-muaalem==0.1.0 torch transformers
+#
+# torch: for a CPU-only or CUDA-specific build, install it first from
+# https://pytorch.org  e.g.
+#     pip install torch --index-url https://download.pytorch.org/whl/cpu
+# ---------------------------------------------------------------------------
