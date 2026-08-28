@@ -127,6 +127,10 @@
     flex-wrap:wrap;justify-content:center;max-width:92vw;
     box-shadow:0 8px 30px rgba(0,0,0,.6)}
   .selbar.show{display:flex}
+  /* The bars float over the page, so the page needs somewhere to scroll
+     TO. Without this the last verses sit permanently underneath the bar
+     -- and those are the verses being recited when the bar is up. */
+  body{padding-bottom:var(--barpad,0px)}
   .selbar .txt{font-family:'Amiri Quran','Amiri',serif;font-size:23px;
     color:var(--gold);max-width:min(72vw,620px);overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap;direction:rtl}
@@ -980,6 +984,16 @@ async function send(f32){
       }else{
         setLiveHint(livePos(r));
       }
+      // Mark the seam for every word currently red that is fused with a
+      // neighbour -- it was most likely split from the word it joins to
+      // rather than mispronounced, and free mode is where that happens most.
+      //
+      // Driven off the state map rather than a "did the count rise" test:
+      // one recitation arrives as three overlapping chunks so the count does
+      // not reliably rise on the chunk carrying the mistake, and n_errors
+      // counts the FULL list while errors[] is truncated to the last 40, so
+      // any index arithmetic between them is wrong past 40 mistakes.
+      flashFusedBadOnPage(r&&r.state);
     }
   }catch(e){}
   S.busy=false;
@@ -1042,6 +1056,7 @@ function clearSel(){
     .forEach(e=>e.classList.remove('sel','insel'));
   SEL.anchor=SEL.head=null;
   $('selbar').classList.remove('show');
+  reserveForBar();
   $('selPlay').classList.remove('show');
   $('selAudioStatus').textContent='';   // hides the header badge (:empty)
   const t=document.getElementById('selTries'); if(t) t.textContent='';
@@ -1325,6 +1340,7 @@ function drawSel(){
   }
   $('selTxt').textContent=parts.join(' ');
   $('selbar').classList.add('show');
+  reserveForBar();
   positionPlayFab(ws);
   updateReferenceAvailability();
   drawArrows();
@@ -1663,6 +1679,7 @@ async function start(){
   $('st').textContent='يستمع…';$('st').className='badge live';
   $('liveHint').textContent='يستمع…';
   $('livebar').classList.add('show');
+  reserveForBar();
 }
 
 function stop(){
@@ -1680,6 +1697,7 @@ function stop(){
   $('st').textContent='متوقف';$('st').className='badge';
   $('lvl').style.width='0'; $('liveLvl').style.width='0';
   $('livebar').classList.remove('show');
+  reserveForBar();
 }
 
 // ---------- download scope ----------
@@ -1833,6 +1851,20 @@ function flashJoinHints(){
   setTimeout(()=>arrows.forEach(a=>a.classList.remove('flash')),1700);
 }
 
+// Reserve scroll room under the page equal to the visible bar's height,
+// so the last verses can always be scrolled ABOVE it instead of being
+// trapped behind it. Called whenever a bar is shown or hidden.
+function reserveForBar(){
+  let h = 0;
+  for(const id of ['livebar','selbar']){
+    const el = document.getElementById(id);
+    if(el && el.classList.contains('show'))
+      h = Math.max(h, el.offsetHeight + 40);   // bar + its 20px offset
+  }
+  document.body.style.setProperty('--barpad', h + 'px');
+}
+window.addEventListener('resize', reserveForBar);
+
 // A word marked WRONG that is fused with a neighbour was very likely not
 // mispronounced — it was split from the word it joins to.
 //
@@ -1856,7 +1888,11 @@ function flashJoinsForBadWords(words){
     return s;
   };
   for(const w of words){
-    if(w.status!=='bad') continue;
+    // Selection results carry status:'bad'. The entries in /chunk's
+    // errors list do NOT -- they are already errors, so the server
+    // never labels them. Skipping anything without status meant the
+    // seam never flashed in free mode at all.
+    if(w.status && w.status!=='bad') continue;
     const a=ayahByNo(w.aya);
     const L=a&&a.links&&a.links[w.word_idx];
     const el=wEl(w.aya,w.word_idx);
@@ -1884,6 +1920,22 @@ function flashJoinsForBadWords(words){
   made.forEach(s=>{ void s.offsetWidth; s.classList.add('flash'); });
   // Three full seconds, as asked: long enough to notice mid-recitation.
   setTimeout(()=>made.forEach(s=>s.remove()), 3000);
+}
+
+// Every word currently marked bad that is fused with a neighbour.
+// state keys are "aya:word_idx"; the value is 'good' or 'bad'.
+function flashFusedBadOnPage(state){
+  if(!state) return;
+  const bad = [];
+  for(const key in state){
+    if(state[key] !== 'bad') continue;
+    const [aya, idx] = key.split(':').map(Number);
+    if(!isFinite(aya) || !isFinite(idx)) continue;
+    const a = ayahByNo(aya);
+    const L = a && a.links && a.links[idx];
+    if(L && (L.prev || L.next)) bad.push({aya, word_idx: idx});
+  }
+  if(bad.length) flashJoinsForBadWords(bad);
 }
 
 // ---------- reciters ----------
