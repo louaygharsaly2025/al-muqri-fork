@@ -60,16 +60,59 @@ def main():
     print("  AL-MUQRI", flush=True)
     print("=" * 60, flush=True)
 
-    # Fail loudly and usefully if the model file was not copied next to the
-    # exe. Silently starting and then reporting "not ready" in the browser
-    # tells the user nothing about what to do.
+    # The model is not shipped with the app -- it is 2.4 GB. On the first
+    # run it is fetched here, in the console, where a progress bar can
+    # actually be seen. This used to abort with "MODEL NOT FOUND" and tell
+    # the user the build was broken: true while the model shipped inside
+    # the installer, wrong once it moved out. Nothing is missing -- it just
+    # has not arrived yet.
     model = os.path.join(base, "muaalem.fp32.onnx")
     if not os.path.exists(model):
-        print(f"  MODEL NOT FOUND: {model}", flush=True)
-        print("  The build should have copied it here (build_exe.bat).",
-              flush=True)
-        input("\n  Press Enter to close...")
-        return 1
+        try:
+            import model_fetch
+            need = model_fetch.missing(base)
+            size = model_fetch.human(model_fetch.total_bytes(need))
+            print(f"  First run: downloading the recitation model ({size}).",
+                  flush=True)
+            print("  This happens once; the app is offline afterwards.\n",
+                  flush=True)
+            last = [-1.0]
+
+            def show(done, total, phase):
+                pct = 100.0 * done / total if total else 0
+                if pct - last[0] >= 0.5 or done >= total:
+                    last[0] = pct
+                    bar = int(pct / 2)
+                    print("\r  [%s%s] %5.1f%%  %s / %s  %s   "
+                          % ("#" * bar, "." * (50 - bar), pct,
+                             model_fetch.human(done),
+                             model_fetch.human(total), phase),
+                          end="", flush=True)
+
+            model_fetch.ensure(base, show)
+            print("\n", flush=True)
+        except Exception as exc:
+            print(f"\n  COULD NOT DOWNLOAD THE MODEL: {exc}", flush=True)
+            print("  Check your connection and start the app again.",
+                  flush=True)
+            print("  Or fetch it manually:  python model_fetch.py",
+                  flush=True)
+            input("\n  Press Enter to close...")
+            return 1
+
+    # "Recite anywhere in the mushaf" searches quran_targets.json. If the
+    # build did not stage it, the feature disables itself silently -- say
+    # so here rather than let the user discover it by reciting and
+    # watching nothing happen.
+    try:
+        import mushaf
+        if not mushaf.available():
+            print("  NOTE: mobile/www/quran_targets.json is missing, so\n"
+                  "        reciting from elsewhere in the mushaf will not\n"
+                  "        jump to that page. Everything else works.",
+                  flush=True)
+    except Exception:
+        pass
 
     print("  loading the recitation model...", flush=True)
     try:

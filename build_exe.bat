@@ -6,18 +6,20 @@ REM  Run this INSIDE the quran_teacher conda env.
 REM
 REM  No torch decision to make any more: inference runs through ONNX
 REM  Runtime, so the bundle carries onnxruntime instead of the whole
-REM  machine-learning stack. Export the model ONCE first:
-REM      python tools\export_fp32_dynamic.py
-REM  and it ships with the app - no first-run download.
+REM  machine-learning stack.
+REM
+REM  The 2.4 GB model is NOT bundled. The app downloads it on the first
+REM  launch that needs it (model_fetch.py) and is offline after that, which
+REM  keeps this installer small enough to actually distribute.
+REM  For an offline/USB build that carries the model, set MODEL_STAGE=1.
 REM ============================================================
 
 call conda activate quran_teacher
 
-if not exist muaalem.fp32.onnx (
+if /I "%MODEL_STAGE%"=="1" if not exist muaalem.fp32.onnx (
   echo.
-  echo MODEL MISSING: muaalem.fp32.onnx
-  echo Build it once ^(needs torch + quran-muaalem^):
-  echo     python tools\export_fp32_dynamic.py
+  echo MODEL_STAGE=1 but muaalem.fp32.onnx is not here.
+  echo Fetch it with:  python model_fetch.py
   goto :err
 )
 
@@ -47,6 +49,11 @@ copy /Y muaalem_fbank.npz "%DEST%\" >nul
 echo   ...phoneme vocabulary
 mkdir "%DEST%\mobile\www" 2>nul
 copy /Y mobile\www\phoneme_vocab.json "%DEST%\mobile\www\" >nul
+REM quran_targets.json is what "recite anywhere in the mushaf" searches.
+REM Without it mushaf.py raises FileNotFoundError, the caller swallows it,
+REM and the feature silently never fires -- which is exactly how it
+REM shipped the first time.
+copy /Y mobile\www\quran_targets.json "%DEST%\mobile\www\" >nul
 echo   ...fonts
 xcopy /E /I /Y fonts "%DEST%\fonts\" >nul
 echo   ...reference_audio (large - be patient)
