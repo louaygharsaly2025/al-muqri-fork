@@ -3,21 +3,45 @@
 
 ▶️ **Watch the demo:** https://www.youtube.com/watch?v=qnHhzcH6kX8
 
-## ⬇️ Download — Ready‑to‑run Windows app · تطبيق ويندوز جاهز
+## ⬇️ Download — ready to run · نسخ جاهزة
 
-[![Download Al-Muqri for Windows](docs/download-banner.png)](https://github.com/nandxorandor/al-muqri/releases)
+[![Download Al-Muqri](docs/download-banner.png)](https://github.com/nandxorandor/al-muqri/releases)
 
-**No Python, no setup.** Grab the portable Windows build from the
-**[Releases page](https://github.com/nandxorandor/al-muqri/releases)**, unzip it,
-and double‑click **`al-muqri.exe`**.
+**No Python, no setup, no account.** Both builds are on the
+**[Releases page](https://github.com/nandxorandor/al-muqri/releases)**.
 
-- First launch downloads the AI model once (needs internet), then works offline.
-- If Windows shows *"protected your PC"* → **More info → Run anyway** (the app is
-  unsigned, which is normal).
+### Windows
 
-> **بالعربية:** لا حاجة لتثبيت بايثون. نزّل النسخة الجاهزة من صفحة
-> **[Releases](https://github.com/nandxorandor/al-muqri/releases)**، فُكّ الضغط،
-> ثم شغّل **`al-muqri.exe`**. (أول تشغيل يُنزّل النموذج مرة واحدة عبر الإنترنت.)
+Download **`al-muqri-setup.exe`** and run it. That's the whole install.
+
+- If Windows shows *"protected your PC"* → **More info → Run anyway**. The app is
+  unsigned, which is normal for an independent release.
+
+### Linux
+
+Download **`Al-Muqri-x86_64.AppImage`**, then:
+
+```bash
+chmod +x Al-Muqri-x86_64.AppImage
+./Al-Muqri-x86_64.AppImage
+```
+
+- Needs a 64‑bit x86 distro with glibc 2.35 or newer — Ubuntu 22.04+,
+  Debian 12+, Fedora 36+.
+- Writes its data to `~/.local/share/al-muqri`; delete that folder to remove
+  everything the app downloaded.
+
+### Both platforms
+
+The first time you use recitation checking, the app downloads the pronunciation
+model (**2.3 GB**) once. After that it works **completely offline** — nothing you
+recite ever leaves your computer. Allow about **3 GB** of free disk space.
+
+> **بالعربية:** لا حاجة لتثبيت بايثون. من صفحة
+> **[Releases](https://github.com/nandxorandor/al-muqri/releases)**: على ويندوز
+> نزّل **`al-muqri-setup.exe`** وشغّله، وعلى لينكس نزّل ملف **AppImage** ثم
+> `chmod +x` وشغّله. أول استخدام يُنزّل النموذج مرة واحدة (٢٫٣ غيغابايت)، وبعدها
+> يعمل التطبيق دون إنترنت تمامًا — ولا يغادر صوتُك جهازَك أبدًا.
 
 *Developers who want to run from source can follow the setup below.*
 
@@ -143,8 +167,9 @@ red with a plain‑language explanation of the mistake.
 
 ### 🧩 Requirements
 
-- **Python 3.11** (a conda environment is recommended).
-- Enough disk/RAM for the ML engine (**PyTorch**; the model downloads on first run).
+- **Python 3.10+** (a conda environment is recommended). Runs on Windows,
+  Linux and macOS — nothing in the app is platform-specific.
+- **~3 GB free disk** for the pronunciation model, downloaded on first use.
 - A microphone.
 
 ### 🚀 Installation
@@ -155,9 +180,10 @@ conda activate quran_teacher
 pip install -r requirements.txt
 ```
 
-The pronunciation engine (`quran-muaalem`) pulls in PyTorch and downloads its
-model weights from Hugging Face **on first launch**, so the first run needs
-internet and may take a few minutes.
+The model runs **in-process through ONNX Runtime** — no PyTorch, no separate
+engine process. `muaalem.fp32.onnx` (2.3 GB) is downloaded from Hugging Face on
+the first run that needs it, and the app is fully offline after that. Fetch it
+ahead of time with `python model_fetch.py` if you prefer.
 
 **Audio:** the word‑by‑word recordings used by *Normal Reading* mode are
 **included** under `reference_audio/mujawwad/` (~416 MB), from the Apache‑2.0
