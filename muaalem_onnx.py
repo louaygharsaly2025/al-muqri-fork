@@ -113,18 +113,22 @@ def load():
         # more than a GitHub release asset can hold. Fetch them once, here, on
         # the first launch that actually needs to listen to anything. Every
         # launch after this is offline again.
+        # The model is TWO files: the graph and its 2.4 GB weights sidecar.
+        # Asking only "does the graph exist?" was wrong -- an interrupted first
+        # run leaves the small graph in place and the weights half-written, and
+        # ONNX then dies with "External data path does not exist". Ask
+        # model_fetch, which checks every file and its size.
+        try:
+            import model_fetch
+        except Exception:
+            model_fetch = None
+        if model_fetch is not None and model_fetch.missing(APP_DIR):
+            model_fetch.ensure(APP_DIR, _download_progress)
         if not os.path.exists(MODEL_PATH):
-            try:
-                import model_fetch
-            except Exception:
-                model_fetch = None
-            if model_fetch is not None:
-                model_fetch.ensure(APP_DIR, _download_progress)
-            if not os.path.exists(MODEL_PATH):
-                raise RuntimeError(
-                    f"model not found: {MODEL_PATH}\n"
-                    f"Download it with:  python model_fetch.py\n"
-                    f"or build it with:  python tools/export_fp32_dynamic.py")
+            raise RuntimeError(
+                f"model not found: {MODEL_PATH}\n"
+                f"Download it with:  python model_fetch.py\n"
+                f"or build it with:  python tools/export_fp32_dynamic.py")
         if not os.path.exists(FBANK_PATH):
             raise RuntimeError(
                 f"filterbank tables not found: {FBANK_PATH}\n"
@@ -146,6 +150,10 @@ def load():
         so = ort.SessionOptions()
         so.graph_optimization_level = \
             ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # Measured on an 8-core desktop: ORT's own default beat every explicit
+        # setting (1.44s for a 4s phrase, against 1.65s at 4 threads and 1.72s
+        # at 8). Forcing intra_op threads makes this model SLOWER, so the knob
+        # stays available but unset.
         n_threads = int(os.getenv('ORT_THREADS', '0'))
         if n_threads > 0:
             so.intra_op_num_threads = n_threads

@@ -54,6 +54,9 @@ REM Without it mushaf.py raises FileNotFoundError, the caller swallows it,
 REM and the feature silently never fires -- which is exactly how it
 REM shipped the first time.
 copy /Y mobile\www\quran_targets.json "%DEST%\mobile\www\" >nul
+REM reciters.json drives the 13-reciter picker. Same failure mode as the
+REM targets file: absent, the list is simply empty and nothing says why.
+copy /Y mobile\wwweciters.json "%DEST%\mobile\www\" >nul
 echo   ...fonts
 xcopy /E /I /Y fonts "%DEST%\fonts\" >nul
 echo   ...reference_audio (large - be patient)

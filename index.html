@@ -1048,7 +1048,12 @@ function clearSel(){
 }
 
 function clearArrows(){
-  document.querySelectorAll('.link').forEach(e=>e.remove());
+  // NOT the flash hints. Those are the "you should have joined these" cue
+  // shown after a mistake, and they own their own lifetime. This runs on
+  // every selection change, so sweeping all .link elements deleted the
+  // flash the instant the user reached for the word that had just gone red
+  // -- which is exactly when they reach for it.
+  document.querySelectorAll('.link:not(.flash)').forEach(e=>e.remove());
 }
 
 function ayahByNo(no){

@@ -67,7 +67,12 @@ def main():
     # the installer, wrong once it moved out. Nothing is missing -- it just
     # has not arrived yet.
     model = os.path.join(base, "muaalem.fp32.onnx")
-    if not os.path.exists(model):
+    try:
+        import model_fetch
+        _incomplete = bool(model_fetch.missing(base))
+    except Exception:
+        _incomplete = not os.path.exists(model)
+    if _incomplete:
         try:
             import model_fetch
             need = model_fetch.missing(base)
