@@ -75,3 +75,7 @@ al-muqri-mobile-handoff.zip
 
 # generated test corpus for tools/parity_test.py (rebuild with --rebuild)
 tools/parity_cases.json
+
+# Built release artifacts
+dist/
+*.AppImage
