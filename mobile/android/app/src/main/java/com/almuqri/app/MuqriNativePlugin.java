@@ -52,6 +52,21 @@ public class MuqriNativePlugin extends Plugin {
     private OrtEnvironment env;
     private OrtSession session;
 
+    // Capacitor runs plugin methods on ONE background thread, so the four
+    // windows the JS layer launches with Promise.all were executing one after
+    // another -- visible in logcat as every "infer" line sharing a thread id.
+    // ORT sessions are safe to Run concurrently, so give them a real pool and
+    // let a long phrase actually cost one window instead of four.
+    //
+    // Three, not four: each concurrent run holds its own activations, and
+    // intra_op is already 4, so more would just oversubscribe an 8-core phone.
+    private static final java.util.concurrent.ExecutorService INFER_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
+                Thread t = new Thread(r, "muqri-infer");
+                t.setPriority(Thread.NORM_PRIORITY + 1);
+                return t;
+            });
+
     private synchronized void ensureSession() throws Exception {
         if (session != null) return;
         env = OrtEnvironment.getEnvironment();
@@ -85,12 +100,35 @@ public class MuqriNativePlugin extends Plugin {
         }
 
         OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
-        int cores = Math.max(2, Runtime.getRuntime().availableProcessors());
+        // Four, not availableProcessors(). A phone reports 8 cores but half are
+        // little ones, and an op spread across them runs at the speed of the
+        // slowest. The JS side also decodes up to four 4-second windows
+        // concurrently, so asking each session for every core oversubscribes
+        // the CPU and they fight each other. Measured on desktop: forcing high
+        // thread counts made this model slower, not faster.
+        int cores = Math.min(4, Math.max(2,
+                Runtime.getRuntime().availableProcessors()));
         opts.setIntraOpNumThreads(cores);
         opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-        // NOTE: XNNPACK EP cannot run this model's ConvInteger (dynamic-int8)
-        // nodes, so we use the standard multi-threaded CPU EP, which implements
-        // them. Still a big win over the single-thread WASM engine.
+
+        // XNNPACK. The old comment here said this EP could not run the model
+        // because of its ConvInteger nodes -- true of the FIRST export, and
+        // false ever since it was re-quantized MatMul-only. A node census of
+        // the shipped model: ConvInteger 0, MatMulInteger 210, Conv 74 (fp32
+        // on purpose). So the reason to avoid XNNPACK stopped existing months
+        // ago and the app has been on the plain CPU provider the whole time.
+        //
+        // Wrapped in try/catch and NOT fatal: if a device's runtime lacks the
+        // EP, the session still builds on the CPU provider. Losing speed is
+        // acceptable; failing to load the model is not.
+        try {
+            java.util.Map<String, String> xnn = new HashMap<>();
+            xnn.put("intra_op_num_threads", String.valueOf(cores));
+            opts.addXnnpack(xnn);
+            android.util.Log.i("MuqriPerf", "XNNPACK enabled, " + cores + " threads");
+        } catch (Throwable t) {
+            android.util.Log.w("MuqriPerf", "XNNPACK unavailable, using CPU EP: " + t);
+        }
 
         // createSession(path, ...) memory-maps the weights -> low RAM footprint.
         long t0 = android.os.SystemClock.elapsedRealtime();
@@ -304,6 +342,11 @@ public class MuqriNativePlugin extends Plugin {
      */
     @PluginMethod
     public void infer(PluginCall call) {
+        // Off the Capacitor thread immediately -- see INFER_POOL above.
+        INFER_POOL.execute(() -> inferOnPool(call));
+    }
+
+    private void inferOnPool(PluginCall call) {
         OnnxTensor tensor = null;
         OrtSession.Result res = null;
         try {
