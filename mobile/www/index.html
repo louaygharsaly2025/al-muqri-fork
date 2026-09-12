@@ -977,6 +977,13 @@ loadSettings();
     // any order) and judge those words — no forced forward progression.
     const tJudge=performance.now();
     let {results}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
+    // What the model actually heard vs what this page expects. Without this
+    // every threshold change is guesswork: a low match count can mean the
+    // reciter erred, or that the model mis-transcribed correct recitation.
+    console.log('[diag] heard='+heard.slice(0,90));
+    console.log('[diag] verdicts='+results.map(r=>
+        r.word+':'+r.status+'('+r.kind+') exp='+(r.expected||'')+' got='+(r.heard||'')
+      ).join(' | ').slice(0,400));
     console.log('[perf] judge this page '+Math.round(performance.now()-tJudge)
                 +'ms, matched '+results.length);
     let jump=null;
@@ -2837,16 +2844,36 @@ async function start(){
       }
     }
 
-    // Stream: every 4 seconds of accumulated phrase, judge what is there so
-    // far. The model's window IS 4 seconds, so a boundary is exactly when a
-    // new window becomes decodable -- sending sooner would re-decode the same
-    // partly-filled window for nothing.
+    // Stream at WORD GAPS, not on a timer.
+    //
+    // Cutting every 4 seconds put the cut in the middle of whatever word was
+    // being spoken. The model then heard half a word, the missing phonemes
+    // counted as deletions, and a correctly recited word came back red until
+    // the next chunk heard it whole. Verified on an S21: the model's
+    // transcription of correct recitation is byte-identical to the stored
+    // target, so every one of those reds was an artefact of where the cut fell.
+    //
+    // A short gap between words is a safe place to cut: the model was trained
+    // on waqf-segmented audio, so a chunk ending at a pause is the shape it
+    // expects. WORD_GAP_MS is well under SIL_HOLD_MS, so this fires between
+    // words WITHOUT ending the phrase -- the phrase still ends at SIL_HOLD_MS.
+    //
+    // The 4-second ceiling stays as a fallback only: someone reciting with no
+    // gaps at all still gets feedback, just at the old quality.
     if(S.speaking){
       const tot=S.phrase.reduce((n,b)=>n+b.length,0);
-      const STEP=Math.floor(sr*4);
-      if(tot >= S.sentUpTo+STEP){
-        S.sentUpTo = Math.floor(tot/STEP)*STEP;
-        sendPartial(sr);
+      const grown = tot - S.sentUpTo;
+      // enough new audio to be worth decoding (the model window is 4s, but a
+      // short whole-word chunk still decodes fine and feels far more responsive)
+      const MIN_NEW = Math.floor(sr*MIN_PHRASE_S);
+      if(grown >= MIN_NEW){
+        // at a word gap: silence has just started but has not ended the phrase
+        const atGap = S.silentFor>0 && S.silentFor<SIL_HOLD_MS;
+        const ceiling = grown >= Math.floor(sr*4);
+        if(atGap || ceiling){
+          S.sentUpTo = tot;
+          sendPartial(sr);
+        }
       }
     }
     // safety valve: someone reciting without pause
