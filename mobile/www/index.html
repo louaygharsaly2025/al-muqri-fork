@@ -898,11 +898,24 @@ loadSettings();
     }
     return best;
   }
+  // Decoded phonemes per 4-second window, so a STREAMING phrase pays for the
+  // one new window instead of re-decoding everything it already heard.
+  // Keyed by the recorder's phrase id: a new phrase starts a fresh cache.
+  // trimSilence() anchors the trimmed buffer at the first speech sample, so the
+  // boundary of every COMPLETED window stays put as the phrase grows -- only
+  // the final, still-growing window moves, and that one is never cached.
+  let WCACHE={seq:-1, ids:[]};
   async function onChunk(opts){
     const tChunk=performance.now();
     await ensureEngine();
+    const partial = opts.body.get('partial')==='1';
+    const seq = +(opts.body.get('seq')||0);
     const audio=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
     const N=64000, total=Math.min(audio.length, N*4);
+    if(WCACHE.seq!==seq) WCACHE={seq:seq, ids:[]};
+    // The last window of a partial is still filling up, so it must not be
+    // cached as final. Everything before it is complete and reusable.
+    const lastIdx = Math.max(0, Math.ceil(total/N)-1);
     // Decode the whole phrase (<=~16s) as up to four 4-second windows. These
     // used to run one after another, and each costs ~1.8s on an S21, so a long
     // phrase meant a ~7 second wait before any feedback appeared. The windows
@@ -917,20 +930,36 @@ loadSettings();
     // (a pause mid-phrase), and the last window is usually a sliver of speech
     // followed by padding. Skipping the silent ones removes that waste without
     // touching what is heard: an all-silence window decodes to nothing anyway.
-    const jobs=[];
-    for(let off=0; off<total; off+=N){
+    const jobs=[]; const jobIdx=[];
+    for(let off=0, wi=0; off<total; off+=N, wi++){
       const segLen=Math.min(N, total-off);
       const seg=audio.subarray(off, off+segLen);
-      if(!hasSpeech(seg)) continue;            // nothing but silence here
+      const complete = !(wi===lastIdx && partial);
+      if(!hasSpeech(seg)){ if(complete) WCACHE.ids[wi]=''; continue; }
+      // Already decoded on an earlier partial of this same phrase.
+      if(complete && typeof WCACHE.ids[wi]==='string') continue;
       const a=new Float32Array(N); a.set(seg);
-      jobs.push(NATIVE.infer({audio:f32ToB64(a), valid:segLen}));
+      jobs.push(NATIVE.infer({audio:f32ToB64(a), valid:segLen})); jobIdx.push(wi);
     }
     const tInfer=performance.now();
     const parts=await Promise.all(jobs);
-    console.log('[perf] inference '+jobs.length+' windows '
-                +Math.round(performance.now()-tInfer)+'ms');
+    console.log('[perf] inference '+jobs.length+' new windows '
+                +Math.round(performance.now()-tInfer)+'ms'
+                +(partial?' (partial)':''));
+    for(let k=0;k<parts.length;k++){
+      const wi=jobIdx[k];
+      const ph=MuqriEngine.phonemesFromIds((parts[k]&&parts[k].ids)||[]);
+      // A still-filling window is remembered only when this is the final
+      // chunk; on a partial it is re-decoded next time, now complete.
+      if(wi===lastIdx && partial){ WCACHE.tail=ph; }   // still growing
+      else { WCACHE.ids[wi]=ph; }
+    }
     let heard='';
-    for(const r of parts) heard += MuqriEngine.phonemesFromIds((r&&r.ids)||[]);
+    const nW=Math.ceil(total/N);
+    for(let wi=0; wi<nW; wi++){
+      if(wi===lastIdx && partial) heard += (WCACHE.tail||'');
+      else heard += (WCACHE.ids[wi]||'');
+    }
     const snap=()=>J({state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
     if(!heard) return J({skipped:true, reason:'unclear',
        state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
@@ -947,7 +976,7 @@ loadSettings();
     // the mushaf, so look for him there before giving up. Only when the page's
     // own guards found no honest match -- a good match here always wins, so
     // ordinary reciting never pays for the search.
-    if(!results.length && SET.anywhere){
+    if(!results.length && SET.anywhere && !partial){
       const f=findInMushaf(heard);
       if(f && !(f.pg.sura===LIVE.sura && f.pg.ayat[0]===LIVE.ayat[0])){
         P=f.P; results=f.r.results;
@@ -969,6 +998,7 @@ loadSettings();
                n_errors:ERRORS.length};
     if(lastAya!=null) out.ayah_idx=LIVE.ayat.indexOf(lastAya);
     if(jump) out.jump=jump;          // UI turns to that page before painting
+    out.partial=partial; out.seq=seq;
     console.log('[perf] TOTAL chunk '+Math.round(performance.now()-tChunk)+'ms');
     return J(out);
   }
@@ -1147,7 +1177,10 @@ loadSettings();
 
 const $=id=>document.getElementById(id);
 const S={page:null,stream:null,ctx:null,node:null,buf:[],
-         live:false,busy:false,lastSend:0,queued:0};
+         live:false,busy:false,lastSend:0,queued:0,
+         // streaming: phrase id, how much of it has been sent as a
+         // partial, and which seq has already been painted.
+         phraseSeq:0, sentUpTo:0, paintedSeq:-1, paintedFinal:false};
 
 // Chunking is driven by SILENCE, not a timer.
 //
@@ -1712,13 +1745,35 @@ setLang(LANG);                 // reflect the saved choice on both toggles
 // Full sentence with the word, for the bottom bars / tips.
 function explainError(e){ return `«${e.word||''}» — ${errorReason(e)}`; }
 
-async function send(f32){
-  if(S.busy){S.queued++;return;}
+// A phrase is judged more than once: a PARTIAL goes out at every 4-second
+// boundary while the reciter is still speaking, so the first words colour in
+// ~1.9s instead of after the whole phrase, and the FINAL chunk on the closing
+// pause is the authoritative verdict. Partials carry the phrase's cumulative
+// audio (placement needs >=placeMin phonemes to be honest, so slices cannot be
+// judged on their own) but only the newest window is actually decoded.
+//
+// Ordering matters: a slow partial must never repaint over a newer final, so
+// every response carries its phrase seq and stale ones are dropped on arrival.
+async function send(f32, partial, seq){
+  // Finals always go through. Partials are skipped while anything is in flight
+  // -- the next boundary will send a longer one anyway, and queueing them would
+  // just spend inference on audio that is already superseded.
+  if(partial && S.busy) return;
+  if(!partial && S.busy) S.queued++;        // recorded, but do not drop a final
   S.busy=true;
   try{
     const fd=new FormData();
     fd.append('audio',encodeWav(f32,16000),'c.wav');
+    if(partial) fd.append('partial','1');
+    fd.append('seq',String(seq||0));
     const r=await fetch('/chunk',{method:'POST',body:fd}).then(r=>r.json());
+    // A response for an OLDER phrase, or a partial that lost the race with the
+    // final for its own phrase, carries nothing worth painting.
+    if(r && typeof r.seq==='number'){
+      if(r.seq < S.paintedSeq) return;
+      if(r.seq===S.paintedSeq && r.partial && S.paintedFinal) return;
+      S.paintedSeq=r.seq; if(!r.partial) S.paintedFinal=true;
+    }
     // The reciter was found on a different page of the mushaf: turn there
     // BEFORE painting, or the verdicts would be applied to words that are not
     // on screen and the user would see nothing happen.
@@ -1729,7 +1784,7 @@ async function send(f32){
       $('st').className='badge err';
       if(S.live) setLiveHint(r.error.slice(0,60),'err');
     } else if(r&&r.skipped&&(r.reason==='unclear'||r.reason==='no placement')){
-      if(S.live){$('st').textContent=T('لم يُتعرّف · unclear','unclear');
+      if(S.live&&!partial){$('st').textContent=T('لم يُتعرّف · unclear','unclear');
                  $('st').className='badge';
                  setLiveHint(T('لم يُتعرّف · حاول مجدداً','Not recognised — try again'));}
     } else if(S.live){
@@ -1747,7 +1802,7 @@ async function send(f32){
       }
     }
   }catch(e){}
-  S.busy=false;
+  finally{ S.busy=false; }
 }
 
 // ---------------------------------------------------------------------
@@ -2690,10 +2745,25 @@ function flushPhrase(sr){
   const tot=S.phrase.reduce((n,b)=>n+b.length,0);
   S.speaking=false;S.silentFor=0;
   const parts=S.phrase;S.phrase=[];S.preroll=[];
+  const seq=S.phraseSeq;
+  // Whatever happens, the next phrase is a new one: fresh id, nothing sent.
+  S.phraseSeq++; S.sentUpTo=0;
   if(tot < sr*MIN_PHRASE_S) return;
   const all=new Float32Array(tot);
   let o=0;for(const b of parts){all.set(b,o);o+=b.length;}
-  send(downsample(all,sr,16000));
+  send(downsample(all,sr,16000), false, seq);
+}
+
+// Send what has been recited SO FAR, without ending the phrase. Called at each
+// 4-second boundary of accumulated speech so colour appears while the reciter
+// is still going. The audio is cumulative and the engine re-judges the whole
+// phrase; only the newest 4-second window costs inference.
+function sendPartial(sr){
+  const tot=S.phrase.reduce((n,b)=>n+b.length,0);
+  if(tot < sr*MIN_PHRASE_S) return;
+  const all=new Float32Array(tot);
+  let o=0; for(const b of S.phrase){ all.set(b,o); o+=b.length; }
+  send(downsample(all,sr,16000), true, S.phraseSeq);
 }
 
 async function start(){
@@ -2714,6 +2784,7 @@ async function start(){
   S.node=S.ctx.createScriptProcessor(4096,1,1);
   
   S.silentFor=0; S.speaking=false; S.phrase=[]; S.preroll=[];
+  S.phraseSeq++; S.sentUpTo=0; S.paintedSeq=-1; S.paintedFinal=false;
   const sr=S.ctx.sampleRate;
   const prerollMax=Math.floor(sr*PRE_ROLL_S);
 
@@ -2758,6 +2829,18 @@ async function start(){
       }
     }
 
+    // Stream: every 4 seconds of accumulated phrase, judge what is there so
+    // far. The model's window IS 4 seconds, so a boundary is exactly when a
+    // new window becomes decodable -- sending sooner would re-decode the same
+    // partly-filled window for nothing.
+    if(S.speaking){
+      const tot=S.phrase.reduce((n,b)=>n+b.length,0);
+      const STEP=Math.floor(sr*4);
+      if(tot >= S.sentUpTo+STEP){
+        S.sentUpTo = Math.floor(tot/STEP)*STEP;
+        sendPartial(sr);
+      }
+    }
     // safety valve: someone reciting without pause
     if(S.speaking){
       const tot=S.phrase.reduce((n,b)=>n+b.length,0);
@@ -2781,6 +2864,7 @@ function stop(){
     try{flushPhrase(S.ctx.sampleRate);}catch(e){}
   }
   S.live=false;
+  S.sentUpTo=0; S.paintedFinal=false;
   try{S.node&&S.node.disconnect();}catch(e){}
   try{S.ctx&&S.ctx.close();}catch(e){}
   try{S.stream&&S.stream.getTracks().forEach(t=>t.stop());}catch(e){}
