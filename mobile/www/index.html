@@ -649,7 +649,7 @@ var SET_DEFAULTS = {
   passRate:0.25, harakaDrop:2, maddLimit:1, strictVowel:true, strictLetter:true, slack:12,
   anywhere:true,   // follow the reciter anywhere in the mushaf, not just this page
   // capture (used here)
-  micThr:0.012, pauseMs:450, minSpeech:0.30, leadIn:0.40
+  micThr:0.006, pauseMs:450, minSpeech:0.30, leadIn:0.40
 };
 var SET = Object.assign({}, SET_DEFAULTS);
 function loadSettings(){
@@ -977,13 +977,6 @@ loadSettings();
     // any order) and judge those words — no forced forward progression.
     const tJudge=performance.now();
     let {results}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
-    // What the model actually heard vs what this page expects. Without this
-    // every threshold change is guesswork: a low match count can mean the
-    // reciter erred, or that the model mis-transcribed correct recitation.
-    console.log('[diag] heard='+heard.slice(0,90));
-    console.log('[diag] verdicts='+results.map(r=>
-        r.word+':'+r.status+'('+r.kind+') exp='+(r.expected||'')+' got='+(r.heard||'')
-      ).join(' | ').slice(0,400));
     console.log('[perf] judge this page '+Math.round(performance.now()-tJudge)
                 +'ms, matched '+results.length);
     let jump=null;
@@ -1204,7 +1197,12 @@ const S={page:null,stream:null,ctx:null,node:null,buf:[],
 // came back covered in red. Their model was trained on waqf-segmented audio,
 // and a reciter naturally pauses at waqf, so cutting on silence gives the
 // model exactly the shape it expects.
-const SIL_RMS     = 0.012;   // below this counts as silence
+// What counts as silence, for BOTH the recorder and trimSilence(). It used to
+// be hardcoded at 0.012 while trimSilence() read SET.micThr, so lowering mic
+// sensitivity in Settings did not stop the recorder ending a phrase on the
+// quiet decay of a final letter -- which is what clipped last words.
+const SIL_RMS_DEFAULT = 0.006;
+const silRms = () => (SET && SET.micThr) || SIL_RMS_DEFAULT;
 const SIL_HOLD_MS = 500;     // silence this long ends a phrase
 const MIN_PHRASE_S= 1.6;     // ignore anything shorter
 const MAX_PHRASE_S= 13.0;    // force a cut if someone never pauses
@@ -2816,7 +2814,7 @@ async function start(){
 
     const blockMs=(d.length/sr)*1000;
 
-    if(rms>=SIL_RMS){
+    if(rms>=silRms()){
       // speech
       if(!S.speaking){
         S.speaking=true;

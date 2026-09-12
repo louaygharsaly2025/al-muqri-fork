@@ -20,9 +20,9 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // 6 and 7 were uploaded and rejected for 16 KB page alignment, and a
         // version code is reserved permanently once uploaded even if the
-        // release is discarded. 10 is the build live on Play; 11 is this one.
-        versionCode 12
-        versionName "1.0"
+        // release is discarded. 10 is the build live on Play; 13 is this one.
+        versionCode 13
+        versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // 64-bit only. Two reasons, and the first is the blocking one:
