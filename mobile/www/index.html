@@ -976,7 +976,7 @@ loadSettings();
     // Free placement: find where on the page this phrase was recited (any part,
     // any order) and judge those words — no forced forward progression.
     const tJudge=performance.now();
-    let {results, end:regionEnd}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
+    let {results}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
     console.log('[perf] judge this page '+Math.round(performance.now()-tJudge)
                 +'ms, matched '+results.length);
     let jump=null;
@@ -992,29 +992,9 @@ loadSettings();
         jump={sura:f.pg.sura, from:f.pg.ayat[0], to:f.pg.ayat[f.pg.ayat.length-1]};
       }
     }
-    // A PARTIAL is judged on audio that was cut mid-phrase, so two verdicts in
-    // it are not trustworthy and used to show up as correct words flashing red
-    // and then correcting themselves a few seconds later:
-    //
-    //  1. The word at the trailing edge was still being uttered when the
-    //     4-second boundary fell. Only its first phonemes are in the audio, the
-    //     rest register as deletions, and with strictVowel/maddLimit a
-    //     half-heard word fails almost automatically. Chunks cover 2-5 words,
-    //     so that edge word is a big share of every partial.
-    //  2. Any other word can also be judged on less evidence than the final
-    //     will have. So a partial may turn a word GREEN (fast feedback, which
-    //     is the point) but must not INTRODUCE a red -- the final chunk, which
-    //     sees the whole phrase, decides that with the full strict check.
-    //
-    // Nothing here makes judging laxer: the final still judges every word.
     let lastAya=null;
     for(const r of results){
       const mw=P.meta[r.word]; if(!mw) continue;
-      if(partial){
-        const sp=P.spans[r.word];
-        if(sp && regionEnd>=0 && sp[1]>=regionEnd) continue;   // still mid-word
-        if(r.status==='bad' && STATE[mw.aya+':'+mw.idx]!=='bad') continue;
-      }
       const key=mw.aya+':'+mw.idx; lastAya=mw.aya;
       // Re-reciting a passage re-judges it — green is never sealed.
       STATE[key]=r.status;
