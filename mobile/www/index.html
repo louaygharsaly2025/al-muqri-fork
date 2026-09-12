@@ -904,7 +904,7 @@ loadSettings();
   // trimSilence() anchors the trimmed buffer at the first speech sample, so the
   // boundary of every COMPLETED window stays put as the phrase grows -- only
   // the final, still-growing window moves, and that one is never cached.
-  let WCACHE={seq:-1, ids:[]};
+  let WCACHE={seq:-1, ids:[], tailIdx:-1};
   async function onChunk(opts){
     const tChunk=performance.now();
     await ensureEngine();
@@ -912,7 +912,7 @@ loadSettings();
     const seq = +(opts.body.get('seq')||0);
     const audio=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
     const N=64000, total=Math.min(audio.length, N*4);
-    if(WCACHE.seq!==seq) WCACHE={seq:seq, ids:[]};
+    if(WCACHE.seq!==seq) WCACHE={seq:seq, ids:[], tailIdx:-1};
     // The last window of a partial is still filling up, so it must not be
     // cached as final. Everything before it is complete and reusable.
     const lastIdx = Math.max(0, Math.ceil(total/N)-1);
@@ -935,6 +935,12 @@ loadSettings();
       const segLen=Math.min(N, total-off);
       const seg=audio.subarray(off, off+segLen);
       const complete = !(wi===lastIdx && partial);
+      // A tail decoded on an earlier partial is reusable once this chunk shows
+      // the window is now FULL -- same 64000 samples, so the same phonemes.
+      if(complete && WCACHE.tailIdx===wi && WCACHE.tailLen===segLen
+         && typeof WCACHE.tail==='string'){
+        WCACHE.ids[wi]=WCACHE.tail; WCACHE.tail=undefined; WCACHE.tailIdx=-1;
+      }
       if(!hasSpeech(seg)){ if(complete) WCACHE.ids[wi]=''; continue; }
       // Already decoded on an earlier partial of this same phrase.
       if(complete && typeof WCACHE.ids[wi]==='string') continue;
@@ -951,8 +957,10 @@ loadSettings();
       const ph=MuqriEngine.phonemesFromIds((parts[k]&&parts[k].ids)||[]);
       // A still-filling window is remembered only when this is the final
       // chunk; on a partial it is re-decoded next time, now complete.
-      if(wi===lastIdx && partial){ WCACHE.tail=ph; }   // still growing
-      else { WCACHE.ids[wi]=ph; }
+      if(wi===lastIdx && partial){       // still growing: remember its extent
+        WCACHE.tail=ph; WCACHE.tailIdx=wi;
+        WCACHE.tailLen=Math.min(N, total-wi*N);
+      } else { WCACHE.ids[wi]=ph; }
     }
     let heard='';
     const nW=Math.ceil(total/N);
