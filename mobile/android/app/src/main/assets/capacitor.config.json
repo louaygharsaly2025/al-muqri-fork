@@ -1,5 +1,8 @@
 {
 	"appId": "com.almuqri.app",
 	"appName": "Al-Muqri",
-	"webDir": "www"
+	"webDir": "www",
+	"android": {
+		"loggingBehavior": "production"
+	}
 }

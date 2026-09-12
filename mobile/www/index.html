@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>المقرئ · Al‑Muqri’</title>
-<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&display=swap" rel="stylesheet">
+<!-- No webfont link here on purpose. A render-blocking stylesheet from
+     fonts.googleapis.com made an OFFLINE app wait on the network before
+     it could paint: ~100ms on home Wi-Fi, but many seconds on mobile
+     data or behind a captive portal. Every face this app actually needs
+     is bundled below -- UthmanicHafs and Amiri Quran -- and plain Amiri
+     falls back to Georgia/serif wherever it is named. -->
 <style>
   /* Official KFGQPC Uthmanic HAFS (Madinah mushaf) — bundled locally so the
      verses render even with no internet. */
@@ -735,6 +740,18 @@ loadSettings();
     start=Math.max(0,start-margin); end=Math.min(x.length,end+margin);
     return (end-start>=win)? x.subarray(start,end) : x;
   }
+  // Does this slice contain any speech at all? Same 20ms-window RMS test
+  // trimSilence uses, so the two agree about what counts as silence. Used to
+  // skip decoding a window that is pure padding -- the model input is fixed at
+  // 64000 samples, so such a window costs a full 4s of CPU to produce nothing.
+  function hasSpeech(seg){
+    const win=320, thr=SET.micThr;
+    for(let i=0;i+win<=seg.length;i+=win){
+      let s=0; for(let j=0;j<win;j++){const v=seg[i+j]; s+=v*v;}
+      if(Math.sqrt(s/win)>=thr) return true;
+    }
+    return false;
+  }
   // Base64-encode a Float32Array (little-endian) for the native bridge.
   function f32ToB64(f32){
     const bytes=new Uint8Array(f32.buffer,f32.byteOffset,f32.byteLength);
@@ -754,11 +771,16 @@ loadSettings();
     // window (multi-word phrases) aren't truncated mid-word.
     // Windows are independent -- run them together rather than one after
     // another (see onChunk: sequential cost ~1.8s each on an S21).
+    // Skip all-silence windows -- see the same guard in onChunk. The fixed
+    // 64000-sample input means a window of padding costs as much as a window
+    // of speech, and decodes to nothing regardless.
     const jobs=[];
     for(let off=0; off<total; off+=N){
       const segLen=Math.min(N, total-off);
+      const seg=audio.subarray(off, off+segLen);
+      if(!hasSpeech(seg)) continue;
       const a=new Float32Array(N);
-      a.set(audio.subarray(off, off+segLen));
+      a.set(seg);
       jobs.push(NATIVE.infer({audio:f32ToB64(a), valid:segLen}));
     }
     const parts=await Promise.all(jobs);
@@ -833,19 +855,24 @@ loadSettings();
   function findInMushaf(heard){
     if(!MUSHAF||heard.length<12) return null;
     const seeds=seedsOf(heard); if(!seeds.length) return null;
+    const tSearch=performance.now();
+    let built=0;
     const votes=new Map();
     for(const pg of MUSHAF){
-      if(pg.phon===null) pg.phon=buildPage(pg.sura, pg.ayat).phon;   // lazy
+      if(pg.phon===null){ pg.phon=buildPage(pg.sura, pg.ayat).phon; built++; }  // lazy
       let v=0;
       for(const sd of seeds) if(pg.phon.indexOf(sd)>=0) v++;
       if(v) votes.set(pg, v);
     }
+    console.log('[perf] mushaf scan '+Math.round(performance.now()-tSearch)
+                +'ms, pages built '+built+', candidates '+votes.size);
     if(!votes.size) return null;
     // Align the best-supported candidates. 20, not 8: a phrase that recurs
     // across the mushaf spreads its seed votes thinly, and the page the reciter
     // is actually on must not be squeezed out of the shortlist by pages that
     // merely share a prefix.
     const cands=[...votes.entries()].sort((a,b)=>b[1]-a[1]).slice(0,20);
+    const tAlign=performance.now();
     const hits=[];
     for(const [pg,v] of cands){
       const P=buildPage(pg.sura, pg.ayat);
@@ -853,6 +880,8 @@ loadSettings();
       if(!r.results.length) continue;              // its own guards rejected it
       hits.push({pg,P,r,votes:v,cost:r.cost});
     }
+    console.log('[perf] align '+cands.length+' candidates '
+                +Math.round(performance.now()-tAlign)+'ms');
     if(!hits.length) return null;
     hits.sort((a,b)=>a.cost-b.cost);
     const best=hits[0];
@@ -870,6 +899,7 @@ loadSettings();
     return best;
   }
   async function onChunk(opts){
+    const tChunk=performance.now();
     await ensureEngine();
     const audio=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
     const N=64000, total=Math.min(audio.length, N*4);
@@ -879,13 +909,26 @@ loadSettings();
     // are independent and the ORT session is safe to call concurrently, so run
     // them together and reassemble in order -- the phrase now costs about as
     // long as its slowest window.
+    // Only decode windows that actually CONTAIN speech. The model input is
+    // hard-fixed at 64000 samples, so every window costs a full 4 seconds of
+    // compute even when it is nearly all zero padding -- measured on an S10,
+    // ~2.4s of CPU per window whatever is in it. trimSilence() has already cut
+    // the leading/trailing silence, but an interior window can still be empty
+    // (a pause mid-phrase), and the last window is usually a sliver of speech
+    // followed by padding. Skipping the silent ones removes that waste without
+    // touching what is heard: an all-silence window decodes to nothing anyway.
     const jobs=[];
     for(let off=0; off<total; off+=N){
       const segLen=Math.min(N, total-off);
-      const a=new Float32Array(N); a.set(audio.subarray(off, off+segLen));
+      const seg=audio.subarray(off, off+segLen);
+      if(!hasSpeech(seg)) continue;            // nothing but silence here
+      const a=new Float32Array(N); a.set(seg);
       jobs.push(NATIVE.infer({audio:f32ToB64(a), valid:segLen}));
     }
+    const tInfer=performance.now();
     const parts=await Promise.all(jobs);
+    console.log('[perf] inference '+jobs.length+' windows '
+                +Math.round(performance.now()-tInfer)+'ms');
     let heard='';
     for(const r of parts) heard += MuqriEngine.phonemesFromIds((r&&r.ids)||[]);
     const snap=()=>J({state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
@@ -895,7 +938,10 @@ loadSettings();
     if(!P.spans.length) return snap();
     // Free placement: find where on the page this phrase was recited (any part,
     // any order) and judge those words — no forced forward progression.
+    const tJudge=performance.now();
     let {results}=MuqriEngine.judgePlacement(P.phon, P.spans, heard);
+    console.log('[perf] judge this page '+Math.round(performance.now()-tJudge)
+                +'ms, matched '+results.length);
     let jump=null;
     // Nothing on THIS page matched. The reciter may simply be somewhere else in
     // the mushaf, so look for him there before giving up. Only when the page's
@@ -923,6 +969,7 @@ loadSettings();
                n_errors:ERRORS.length};
     if(lastAya!=null) out.ayah_idx=LIVE.ayat.indexOf(lastAya);
     if(jump) out.jump=jump;          // UI turns to that page before painting
+    console.log('[perf] TOTAL chunk '+Math.round(performance.now()-tChunk)+'ms');
     return J(out);
   }
   const pad3=n=>('000'+n).slice(-3);

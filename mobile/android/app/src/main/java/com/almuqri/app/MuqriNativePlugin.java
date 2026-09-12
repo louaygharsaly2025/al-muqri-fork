@@ -58,10 +58,13 @@ public class MuqriNativePlugin extends Plugin {
     // ORT sessions are safe to Run concurrently, so give them a real pool and
     // let a long phrase actually cost one window instead of four.
     //
-    // Three, not four: each concurrent run holds its own activations, and
-    // intra_op is already 4, so more would just oversubscribe an 8-core phone.
+    // TWO, not three. Measured on an S10 (8 cores): a 3-thread pool with
+    // intra_op=4 puts 12 compute threads on 8 cores, and logcat showed the
+    // windows finishing 2.5s apart in a staircase (2.2s / 4.6s / 7.1s / 7.4s)
+    // instead of together -- they were preempting each other, not running in
+    // parallel. 2 x 3 = 6 threads leaves headroom for the audio and UI threads.
     private static final java.util.concurrent.ExecutorService INFER_POOL =
-            java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
+            java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
                 Thread t = new Thread(r, "muqri-infer");
                 t.setPriority(Thread.NORM_PRIORITY + 1);
                 return t;
@@ -106,7 +109,7 @@ public class MuqriNativePlugin extends Plugin {
         // concurrently, so asking each session for every core oversubscribes
         // the CPU and they fight each other. Measured on desktop: forcing high
         // thread counts made this model slower, not faster.
-        int cores = Math.min(4, Math.max(2,
+        int cores = Math.min(3, Math.max(2,
                 Runtime.getRuntime().availableProcessors()));
         opts.setIntraOpNumThreads(cores);
         opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
