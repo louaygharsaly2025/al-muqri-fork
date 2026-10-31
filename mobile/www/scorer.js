@@ -259,6 +259,80 @@
     return rows;
   }
 
+  // THE LETTER WEIGHTS (letter_weights.json): boosted trees that turn each
+  // sound's 27 clues into one mistake score, as learned in Python. A split
+  // on the sound itself (a category) goes left for the sounds in its set,
+  // right for the other sounds seen while learning; anything else is missing.
+  let WEIGHTS = null;
+  function setWeights(w) { WEIGHTS = w; }
+  function inSet(bits, v) { return (bits[v >>> 5] >>> (v & 31)) & 1; }
+  function treeValue(nodes, x) {
+    let nd = nodes[0];
+    while (nd.length > 1) {
+      const f = nd[0], v = x[f], missLeft = nd[4] === 1, cat = nd[5];
+      let left;
+      if (Number.isNaN(v)) left = missLeft;
+      else if (cat >= 0) {
+        const b = Math.trunc(v) & 255;
+        if (v < 0) left = missLeft;
+        else if (inSet(WEIGHTS.category_sets[cat], b)) left = true;
+        else if (inSet(WEIGHTS.known[f], b)) left = false;
+        else left = missLeft;
+      } else left = v <= nd[1];
+      nd = nodes[left ? nd[2] : nd[3]];
+    }
+    return nd[0];
+  }
+  // The trees read the clues in their own order: input j is clue
+  // `columns[j]`, a category input as its place among the sounds seen while
+  // learning (missing when not seen).
+  function treeInput(row) {
+    const cols = WEIGHTS.columns;
+    return cols.map((c, j) => {
+      const cats = WEIGHTS.categories[j];
+      if (!cats) return row[c];
+      const k = cats.indexOf(row[c]);
+      return k >= 0 ? k : NaN;
+    });
+  }
+  // One mistake score (0..1, higher = more likely wrong) per clue row.
+  function letterScores(rows) {
+    return rows.map(row => {
+      const x = treeInput(row);
+      let raw = WEIGHTS.baseline;
+      for (const t of WEIGHTS.trees) raw += treeValue(t, x);
+      return 1 / (1 + Math.exp(-raw));
+    });
+  }
+  // The saved cut-off for "stricter" / "normal" / "quieter": flag above it.
+  function cutoff(strictness) {
+    const t = WEIGHTS.strictness[strictness] ?? WEIGHTS.strictness.normal;
+    return WEIGHTS.cutoffs[String(t)];
+  }
+
+  // THE VERSES (verse_sounds.json): each verse's sounds as the weights
+  // learned them, one character per sound, and its madd counts.
+  let VERSES = null, DECODE = null;
+  function setVerses(v) {
+    VERSES = v;
+    DECODE = new Map(v.alphabet.split("").map((ch, k) => [ch, v.symbols[k]]));
+  }
+  function verse(surah, ayah) {
+    const e = VERSES && VERSES.verses[surah + ":" + ayah];
+    if (!e) return null;
+    return { ref: e[0].split("").map(ch => DECODE.get(ch)), grades: e[1] ? e[1].split("") : null };
+  }
+
+  // One recording of a whole verse: which sounds to mark.
+  function judgeVerse(lp, T, C, surah, ayah, strictness, opts) {
+    const v = verse(surah, ayah);
+    if (!v || !WEIGHTS) return null;
+    const clues = letterClues(lp, T, C, v.ref, v.grades, opts);
+    if (!clues) return null;
+    const scores = letterScores(clues.features), cut = cutoff(strictness);
+    return { ref: v.ref, scores, cutoff: cut, flagged: scores.map(s => s > cut), clues };
+  }
+
   // One recording. `lp`: the model's log-probs, frames x C (blank first),
   // flat. `ref`: the verse as read. `grades`: madd count per sound or null.
   // Returns null when there is nothing to line up.
@@ -278,6 +352,7 @@
     return clues;
   }
 
-  global.MuqriScorer = { setVocab, setNorms, letterClues, features, forceAlign,
+  global.MuqriScorer = { setVocab, setNorms, setWeights, setVerses, verse, letterClues,
+                         features, letterScores, cutoff, judgeVerse, forceAlign,
                          referenceFlags, durationApply, deleteCost };
 })(typeof window !== "undefined" ? window : globalThis);
