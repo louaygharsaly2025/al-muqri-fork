@@ -787,22 +787,7 @@ loadSettings();
     if(ACC.sig!==sig) ACC={sig, phrases:[]};
     const trimmed=trimSilence(wavToFloat(await fd.get('audio').arrayBuffer()));
     if(!hasSpeech(trimmed)) return J({noop:true});
-    const audio=MuqriScorer.normaliseRms(trimmed);
-    // 4-second windows keep the phone's memory near 1 GB (2 GB for a 40 s
-    // phrase in one go); the native pool runs two at a time.
-    const W=64000, wins=[];
-    for(let o=0;o<audio.length;o+=W) wins.push(audio.subarray(o, Math.min(o+W, audio.length)));
-    if(wins.length>1 && wins[wins.length-1].length<1600){
-      const last=wins.pop(), prev=wins.pop(), m=new Float32Array(prev.length+last.length);
-      m.set(prev); m.set(last, prev.length); wins.push(m);
-    }
-    const tModel=performance.now();
-    const outs=await Promise.all(wins.map(w=>NATIVE.logProbs({audio:f32ToB64(w)})));
-    const C=outs[0].classes, T=outs.reduce((n,o)=>n+o.frames, 0);
-    const lp=new Float32Array(T*C); let at=0;
-    for(const o of outs){ lp.set(b64ToF32(o.lp), at); at+=o.frames*C; }
-    console.log('[perf] scorer model '+wins.length+' windows '+Math.round(performance.now()-tModel)+'ms');
-    ACC.phrases.push({lp, T, heard:MuqriScorer.writtenDown(lp, T, C)});
+    ACC.phrases.push(await phraseLogProbs(trimmed));
     // Judge from the LATEST phrase the verse was heard through from, so a
     // restart drops what came before it.
     let from=-1;
@@ -818,11 +803,39 @@ loadSettings();
       return J(Object.assign({more:true}, snap));
     }
     const use=ACC.phrases.slice(from); ACC.phrases=[];
-    const TT=use.reduce((n,p)=>n+p.T, 0), raw=new Float32Array(TT*C);
-    at=0; for(const p of use){ raw.set(p.lp, at); at+=p.T*C; }
+    const words=judgePhrases(sura, tg, use);
+    if(!words) return J(Object.assign({more:true}, snap));
+    return J({ok:true, passed:words.every(w=>w.status!=='bad'), words,
+              state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
+  }
+  // One phrase through the model: its raw log-probs and what the model wrote
+  // down. Levelled as a whole first (the model hears loudness), then 4-second
+  // windows, which keep the phone's memory near 1 GB (2 GB for a 40 s phrase
+  // in one go); the native pool runs two at a time.
+  async function phraseLogProbs(trimmed){
+    const audio=MuqriScorer.normaliseRms(trimmed);
+    const W=64000, wins=[];
+    for(let o=0;o<audio.length;o+=W) wins.push(audio.subarray(o, Math.min(o+W, audio.length)));
+    if(wins.length>1 && wins[wins.length-1].length<1600){
+      const last=wins.pop(), prev=wins.pop(), m=new Float32Array(prev.length+last.length);
+      m.set(prev); m.set(last, prev.length); wins.push(m);
+    }
+    const tModel=performance.now();
+    const outs=await Promise.all(wins.map(w=>NATIVE.logProbs({audio:f32ToB64(w)})));
+    const C=outs[0].classes, T=outs.reduce((n,o)=>n+o.frames, 0);
+    const lp=new Float32Array(T*C); let at=0;
+    for(const o of outs){ lp.set(b64ToF32(o.lp), at); at+=o.frames*C; }
+    console.log('[perf] scorer model '+wins.length+' windows '+Math.round(performance.now()-tModel)+'ms');
+    return {lp, T, C, heard:MuqriScorer.writtenDown(lp, T, C)};
+  }
+  // The scorer's verdict on verses heard in these phrases: each word green or
+  // red (red when one of its sounds is marked), into STATE / ERRORS.
+  function judgePhrases(sura, tg, use){
+    const C=use[0].C, TT=use.reduce((n,p)=>n+p.T, 0), raw=new Float32Array(TT*C);
+    let at=0; for(const p of use){ raw.set(p.lp, at); at+=p.T*C; }
     const tScore=performance.now();
     const clues=MuqriScorer.letterClues(MuqriScorer.fromModel(raw, TT, C), TT, C, tg.ref, tg.grades);
-    if(!clues) return J(Object.assign({more:true}, snap));
+    if(!clues) return null;
     const scores=MuqriScorer.letterScores(clues.features), cut=MuqriScorer.cutoff('normal');
     console.log('[perf] scorer judge '+Math.round(performance.now()-tScore)+'ms');
     const words=[];
@@ -839,8 +852,62 @@ loadSettings();
         expected:'', heard:'', kind:'scorer', reason:r.reason});
       words.push(r);
     }
-    return J({ok:true, passed:words.every(w=>w.status!=='bad'), words,
-              state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
+    return words;
+  }
+
+  // LIVE MODE WITH THE SCORER. Each finished phrase (a pause ends it) goes
+  // through the model once; the phrases since the last judged verse are lined
+  // up with the verses on the page, and the verse -- or run of up to three --
+  // heard through to its end is judged and painted. Partials are not used:
+  // the loudness step needs the whole phrase. Phrases are handled in the
+  // order they were said.
+  let LV={key:null, phrases:[], lastAya:0}, LV_CHAIN=Promise.resolve();
+  function onChunkScorer(opts){
+    const snap=extra=>J(Object.assign({state:Object.assign({},STATE), errors:ERRORS.slice(),
+                                       n_errors:ERRORS.length}, extra||{}));
+    if(opts.body.get('partial')==='1') return snap({skipped:true, reason:'partial'});
+    const run=LV_CHAIN.then(()=>chunkScorer(opts, snap));
+    LV_CHAIN=run.catch(()=>{});
+    return run;
+  }
+  async function chunkScorer(opts, snap){
+    const seq=+(opts.body.get('seq')||0);
+    const key=LIVE.sura+':'+LIVE.ayat.join(',');
+    if(LV.key!==key) LV={key, phrases:[], lastAya:0}; // another page: start afresh
+    const trimmed=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
+    if(!hasSpeech(trimmed)) return snap({skipped:true, reason:'quiet'});
+    LV.phrases.push(await phraseLogProbs(trimmed));
+    if(LV.phrases.length>8) LV.phrases.shift();
+    const found=placeOnPage(LV.phrases);
+    if(!found) return snap({partial:false, seq});
+    const use=LV.phrases.slice(found.k); LV.phrases=[];
+    if(!judgePhrases(LIVE.sura, found.tg, use)) return snap({partial:false, seq});
+    const lastAya=LV.lastAya=found.ayat[found.ayat.length-1];
+    return snap({ayah_idx:LIVE.ayat.indexOf(lastAya), partial:false, seq});
+  }
+  // Which verse(s) of the page were just recited, and from which phrase on:
+  // the run of 1-3 verses heard through to its end (heardThrough) whose sounds
+  // the model's write-down matches best, its length close to theirs. Verses
+  // that read the same (a refrain such as فَبِأَيِّ آلَاءِ رَبِّكُمَا تُكَذِّبَانِ)
+  // fit equally: the first one after the verse judged last is taken.
+  function placeOnPage(phrases){
+    const ayat=LIVE.ayat, sura=LIVE.sura;
+    let best=null;
+    for(let k=phrases.length-1;k>=0;k--){
+      const heard=[].concat(...phrases.slice(k).map(p=>p.heard));
+      for(let i=0;i<ayat.length;i++) for(let n=1;n<=3&&i+n<=ayat.length;n++){
+        const run=ayat.slice(i, i+n), tg=scorerTarget(sura, run.map(aya=>({aya})));
+        if(!tg) continue;
+        const ratio=heard.length/tg.ref.length;
+        if(ratio<0.6||ratio>1.4||!heardThrough(heard, tg)) continue;
+        const f=MuqriScorer.referenceFlags(tg.ref, heard);
+        const fit=f.filter(x=>!x).length/tg.ref.length-0.5*Math.abs(1-ratio);
+        const ahead=(run[0]-LV.lastAya-1+100000)%100000;
+        if(fit>=0.5&&(!best||fit>best.fit+1e-9||(Math.abs(fit-best.fit)<=1e-9&&ahead<best.ahead)))
+          best={k, tg, ayat:run, fit, ahead};
+      }
+    }
+    return best;
   }
   function wavToFloat(buf){
     const dv=new DataView(buf), off=44, n=(buf.byteLength-off)/2;
@@ -1034,10 +1101,8 @@ loadSettings();
   async function onChunk(opts){
     const tChunk=performance.now();
     await ensureEngine();
-    // Following the reciter needs muaalem; a phone with only the letter
-    // scorer's model judges selected whole verses.
-    if(MODELS.muaalem===false)
-      return J({error:T('المتابعة غير متاحة هنا: حدِّد آية كاملة','Live mode is off here: select a whole verse')});
+    // A phone with only the letter scorer's model follows the reciter with it.
+    if(MODELS.muaalem===false) return onChunkScorer(opts);
     const partial = opts.body.get('partial')==='1';
     const seq = +(opts.body.get('seq')||0);
     const audio=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
@@ -1274,7 +1339,8 @@ loadSettings();
       const p = DATA && DATA.pages[b.sura+':'+b.start_aya+':'+b.end_aya];
       if(p){ LIVE.sura=+b.sura; LIVE.ayat=(p.ayat||[]).map(a=>a.aya); LIVE.pos=0; }
       return J(p ? {ok:true, page:p} : {error:'page not available offline'}); }
-    if(u.indexOf('/reset')>=0){ STATE={}; ERRORS=[]; LIVE.pos=0; return J({state:{},errors:[],n_errors:0}); }
+    if(u.indexOf('/reset')>=0){ STATE={}; ERRORS=[]; LIVE.pos=0; LV={key:null, phrases:[], lastAya:0};
+      return J({state:{},errors:[],n_errors:0}); }
     if(u.indexOf('/selection')>=0 && opts && opts.body){
       try { return await onSelection(opts); }
       catch(e){ console.error('selection failed',e); return J({error:String(e)}); } }
@@ -2968,7 +3034,10 @@ function flushPhrase(sr){
   const seq=S.phraseSeq;
   // Whatever happens, the next phrase is a new one: fresh id, nothing sent.
   S.phraseSeq++; S.sentUpTo=0;
-  if(tot < sr*MIN_PHRASE_S) return;
+  // The letter scorer needs every word of a verse, a short last word after a
+  // pause included, so it takes phrases down to 0.4 s.
+  const scorerOnly=window.MUQRI_MODELS&&MUQRI_MODELS.muaalem===false&&MUQRI_MODELS.scorer;
+  if(tot < sr*(scorerOnly?0.4:MIN_PHRASE_S)) return;
   const all=new Float32Array(tot);
   let o=0;for(const b of parts){all.set(b,o);o+=b.length;}
   send(downsample(all,sr,16000), false, seq);
