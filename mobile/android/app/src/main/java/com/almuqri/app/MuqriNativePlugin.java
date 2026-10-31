@@ -102,6 +102,14 @@ public class MuqriNativePlugin extends Plugin {
             modelPath = out.getAbsolutePath();
         }
 
+        // createSession(path, ...) memory-maps the weights -> low RAM footprint.
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        session = env.createSession(modelPath, sessionOptions());
+        android.util.Log.i("MuqriPerf", "session ready in "
+                + (android.os.SystemClock.elapsedRealtime() - t0) + " ms from " + modelPath);
+    }
+
+    private OrtSession.SessionOptions sessionOptions() throws Exception {
         OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
         // Four, not availableProcessors(). A phone reports 8 cores but half are
         // little ones, and an op spread across them runs at the speed of the
@@ -132,12 +140,26 @@ public class MuqriNativePlugin extends Plugin {
         } catch (Throwable t) {
             android.util.Log.w("MuqriPerf", "XNNPACK unavailable, using CPU EP: " + t);
         }
+        return opts;
+    }
 
-        // createSession(path, ...) memory-maps the weights -> low RAM footprint.
+    // QARI AL-QURAN'S LETTER SCORER (www/scorer.js) reads the full log-probs of
+    // its own model, amk_v18_int8 (336 MB), not collapsed ids. No asset pack
+    // carries it yet: a test copy is pushed over USB into the app's external
+    // files folder (Android/data/<app id>/files/).
+    private static final String AMK_MODEL = "amk-qari-quran-v18-int8.onnx";
+    private OrtSession amkSession;
+    private long amkLoadMs = -1;
+
+    private synchronized void ensureAmkSession() throws Exception {
+        if (amkSession != null) return;
+        if (env == null) env = OrtEnvironment.getEnvironment();
+        File f = new File(getContext().getExternalFilesDir(null), AMK_MODEL);
+        if (f.length() <= 0) throw new Exception("no " + AMK_MODEL + " in " + f.getParent());
         long t0 = android.os.SystemClock.elapsedRealtime();
-        session = env.createSession(modelPath, opts);
-        android.util.Log.i("MuqriPerf", "session ready in "
-                + (android.os.SystemClock.elapsedRealtime() - t0) + " ms from " + modelPath);
+        amkSession = env.createSession(f.getAbsolutePath(), sessionOptions());
+        amkLoadMs = android.os.SystemClock.elapsedRealtime() - t0;
+        android.util.Log.i("MuqriPerf", "amk session ready in " + amkLoadMs + " ms from " + f);
     }
 
     private long assetLength(String name) throws Exception {
@@ -393,6 +415,49 @@ public class MuqriNativePlugin extends Plugin {
             call.resolve(new JSObject().put("ids", ids));
         } catch (Exception e) {
             call.reject("infer failed: " + e.getMessage(), e);
+        } finally {
+            if (res != null) res.close();
+            if (tensor != null) tensor.close();
+        }
+    }
+
+    /**
+     * amk_v18_int8's log-probs for one stretch of audio, for the letter scorer.
+     * Input: { audio: base64(Float32 little-endian PCM @16k) }, any length.
+     * Output: { lp: base64(Float32 little-endian, frames x classes), frames,
+     * classes, ms (this run), loadMs (the session's load) }.
+     */
+    @PluginMethod
+    public void logProbs(PluginCall call) {
+        INFER_POOL.execute(() -> logProbsOnPool(call));
+    }
+
+    private void logProbsOnPool(PluginCall call) {
+        OnnxTensor tensor = null;
+        OrtSession.Result res = null;
+        try {
+            ensureAmkSession();
+            byte[] raw = Base64.decode(call.getString("audio", ""), Base64.DEFAULT);
+            FloatBuffer src = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+            int n = src.remaining();
+            float[] in = new float[n];
+            src.get(in);
+            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(in), new long[]{ 1, n });
+            long tRun = android.os.SystemClock.elapsedRealtime();
+            res = amkSession.run(Collections.singletonMap("waveform", tensor));
+            long ms = android.os.SystemClock.elapsedRealtime() - tRun;
+            android.util.Log.i("MuqriPerf", "amk " + n + " samples in " + ms + " ms");
+
+            float[][] lp = ((float[][][]) res.get("log_probs").get().getValue())[0];
+            int frames = lp.length, classes = frames > 0 ? lp[0].length : 0;
+            ByteBuffer out = ByteBuffer.allocate(frames * classes * 4).order(ByteOrder.LITTLE_ENDIAN);
+            for (float[] row : lp) for (float v : row) out.putFloat(v);
+            call.resolve(new JSObject()
+                    .put("lp", Base64.encodeToString(out.array(), Base64.NO_WRAP))
+                    .put("frames", frames).put("classes", classes)
+                    .put("ms", ms).put("loadMs", amkLoadMs));
+        } catch (Exception e) {
+            call.reject("logProbs failed: " + e.getMessage(), e);
         } finally {
             if (res != null) res.close();
             if (tensor != null) tensor.close();

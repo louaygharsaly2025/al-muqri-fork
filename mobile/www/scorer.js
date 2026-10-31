@@ -47,6 +47,23 @@
     return t >= 0.5 ? a[lo + 1] - d * (1 - t) : a[lo] + d * t;
   }
 
+  // The model's raw output (MuqriNative.logProbs) as the weights learned it:
+  // the laptop renormalises it once more and floors each probability at
+  // 1e-12 (log -27.6) before scoring, so the phone must too.
+  const FLOOR = Math.fround(1e-12);
+  function fromModel(raw, T, C) {
+    const out = new Float32Array(T * C);
+    for (let t = 0; t < T; t++) {
+      const o = t * C;
+      let m = -Infinity, sum = 0;
+      for (let k = 0; k < C; k++) if (raw[o + k] > m) m = raw[o + k];
+      for (let k = 0; k < C; k++) { out[o + k] = Math.exp(Math.fround(raw[o + k] - m)); sum += out[o + k]; }
+      sum = Math.fround(sum);
+      for (let k = 0; k < C; k++) out[o + k] = Math.log(Math.max(Math.fround(out[o + k] / sum), FLOOR));
+    }
+    return out;
+  }
+
   // The blank column dropped and the rest renormalised, kept in 32-bit as
   // the Python scorer keeps it.
   function posteriors(lp, T, C, temperature) {
@@ -352,7 +369,7 @@
     return clues;
   }
 
-  global.MuqriScorer = { setVocab, setNorms, setWeights, setVerses, verse, letterClues,
+  global.MuqriScorer = { setVocab, setNorms, setWeights, setVerses, verse, fromModel, letterClues,
                          features, letterScores, cutoff, judgeVerse, forceAlign,
                          referenceFlags, durationApply, deleteCost };
 })(typeof window !== "undefined" ? window : globalThis);
