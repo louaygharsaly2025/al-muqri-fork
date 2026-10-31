@@ -639,6 +639,7 @@
 </div>
 
 <script src="engine.js"></script>
+<script src="scorer.js"></script>
 <script>
 /* ===== USER SETTINGS ====================================================
    Judging strictness + microphone/capture behaviour, tunable from the
@@ -712,9 +713,134 @@ loadSettings();
         const [sura] = key.split(':');
         return { key, sura:+sura, ayat:t.pages[key].ayat.map(a=>a.aya), phon:null };
       });
-      await NATIVE.load();                     // copy-once + mmap + build session
+      // A phone with only the letter scorer's model (no muaalem) still runs:
+      // whole verses are judged by the scorer, the rest cannot be.
+      try { await NATIVE.load(); MODELS.muaalem=true; }   // copy-once + mmap + build session
+      catch(e){ MODELS.muaalem=false; if(!(await ensureScorer())) throw e; }
     })().catch(e=>{ engineReady=null; throw e; });  // don't cache a failed load
     return engineReady;
+  }
+
+  // ---- the letter scorer (scorer.js) ----------------------------------------
+  // On a phone that carries its model (MuqriNative.logProbs), a selection of
+  // WHOLE verses is judged sound by sound -- forced alignment, GOP, timing and
+  // learned letter weights -- instead of muaalem's per-word rules. It needs
+  // the whole verse heard, so the verse may be recited in several phrases.
+  const MODELS = window.MUQRI_MODELS = {muaalem:null, scorer:null};
+  let scorerReady=null;
+  function ensureScorer(){
+    if(!scorerReady) scorerReady=(async()=>{
+      const N=nativePlugin();
+      if(!N||!N.logProbs) throw new Error('native engine unavailable');
+      // Loads the model (~1 s); refused when it is not on this phone.
+      await N.logProbs({audio:f32ToB64(new Float32Array(1600))});
+      MuqriScorer.setWeights(await (await realFetch('letter_weights.json')).json());
+      MuqriScorer.setVerses(await (await realFetch('verse_sounds.json')).json());
+      return true;
+    })().catch(e=>{ console.warn('letter scorer unavailable', e); return false; })
+       .then(ok=>{ MODELS.scorer=ok; return ok; });
+    return scorerReady;
+  }
+  window.scorerAvailable=ensureScorer;
+  window.muqriEngineReady=ensureEngine;
+  function b64ToF32(s){
+    const b=atob(s), u=new Uint8Array(b.length);
+    for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i);
+    return new Float32Array(u.buffer);
+  }
+  // The selected verses one after another (each read with a stop at its end):
+  // sounds, madd counts, and each word's stretch of sounds.
+  function scorerTarget(sura, spans){
+    let ref=[], grades=[], anyGrades=false; const words=[];
+    for(const sp of spans){
+      const v=MuqriScorer.verse(sura, sp.aya);
+      if(!v||!v.starts) return null;
+      const base=ref.length;
+      v.starts.forEach((s,w)=>words.push({aya:sp.aya, idx:w, from:base+s,
+        to:base+(w+1<v.starts.length ? v.starts[w+1] : v.ref.length)}));
+      ref=ref.concat(v.ref);
+      // A verse without madd counts has its madd length left unjudged ("0" has
+      // no norm), as when it is scored on its own.
+      grades=grades.concat(v.grades||v.ref.map(()=> '0'));
+      anyGrades=anyGrades||!!v.grades;
+    }
+    return {ref, grades:anyGrades?grades:null, words};
+  }
+  // Has the model heard the first and the last word (half their sounds or
+  // more, as it wrote them down), and enough of the whole?
+  function heardThrough(heard, tg){
+    if(heard.length<0.6*tg.ref.length) return false;
+    const f=MuqriScorer.referenceFlags(tg.ref, heard);
+    const ok=w=>{ let n=0; for(let k=w.from;k<w.to;k++) n+=!f[k]; return w.to>w.from && n>=(w.to-w.from)/2; };
+    return ok(tg.words[0]) && ok(tg.words[tg.words.length-1]);
+  }
+  // Phrases heard so far for the selection being recited, cleared when it is
+  // judged or the selection changes.
+  let ACC={sig:null, phrases:[]};
+  async function onScorer(opts){
+    await ensureEngine();
+    const fd=opts.body, sig=fd.get('sig')||'';
+    const spans=JSON.parse(fd.get('spans')||'[]');
+    const sura=curSura();
+    const tg=scorerTarget(sura, spans);
+    if(!tg) return J({error:'verse not available'});
+    if(ACC.sig!==sig) ACC={sig, phrases:[]};
+    const trimmed=trimSilence(wavToFloat(await fd.get('audio').arrayBuffer()));
+    if(!hasSpeech(trimmed)) return J({noop:true});
+    const audio=MuqriScorer.normaliseRms(trimmed);
+    // 4-second windows keep the phone's memory near 1 GB (2 GB for a 40 s
+    // phrase in one go); the native pool runs two at a time.
+    const W=64000, wins=[];
+    for(let o=0;o<audio.length;o+=W) wins.push(audio.subarray(o, Math.min(o+W, audio.length)));
+    if(wins.length>1 && wins[wins.length-1].length<1600){
+      const last=wins.pop(), prev=wins.pop(), m=new Float32Array(prev.length+last.length);
+      m.set(prev); m.set(last, prev.length); wins.push(m);
+    }
+    const tModel=performance.now();
+    const outs=await Promise.all(wins.map(w=>NATIVE.logProbs({audio:f32ToB64(w)})));
+    const C=outs[0].classes, T=outs.reduce((n,o)=>n+o.frames, 0);
+    const lp=new Float32Array(T*C); let at=0;
+    for(const o of outs){ lp.set(b64ToF32(o.lp), at); at+=o.frames*C; }
+    console.log('[perf] scorer model '+wins.length+' windows '+Math.round(performance.now()-tModel)+'ms');
+    ACC.phrases.push({lp, T, heard:MuqriScorer.writtenDown(lp, T, C)});
+    // Judge from the LATEST phrase the verse was heard through from, so a
+    // restart drops what came before it.
+    let from=-1;
+    for(let k=ACC.phrases.length-1;k>=0;k--){
+      const heard=[].concat(...ACC.phrases.slice(k).map(p=>p.heard));
+      if(heardThrough(heard, tg)){ from=k; break; }
+    }
+    const snap={state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length};
+    if(from<0){
+      // Recited far past the selection without reaching its end: start over.
+      const all=ACC.phrases.reduce((n,p)=>n+p.heard.length, 0);
+      if(all>2*tg.ref.length) ACC.phrases=ACC.phrases.slice(-1);
+      return J(Object.assign({more:true}, snap));
+    }
+    const use=ACC.phrases.slice(from); ACC.phrases=[];
+    const TT=use.reduce((n,p)=>n+p.T, 0), raw=new Float32Array(TT*C);
+    at=0; for(const p of use){ raw.set(p.lp, at); at+=p.T*C; }
+    const tScore=performance.now();
+    const clues=MuqriScorer.letterClues(MuqriScorer.fromModel(raw, TT, C), TT, C, tg.ref, tg.grades);
+    if(!clues) return J(Object.assign({more:true}, snap));
+    const scores=MuqriScorer.letterScores(clues.features), cut=MuqriScorer.cutoff('normal');
+    console.log('[perf] scorer judge '+Math.round(performance.now()-tScore)+'ms');
+    const words=[];
+    for(const w of tg.words){
+      let worst=-1;
+      for(let k=w.from;k<w.to;k++) if(scores[k]>cut && (worst<0||scores[k]>scores[worst])) worst=k;
+      const status=worst<0?'good':'bad', key=w.aya+':'+w.idx;
+      const t=TARGET_AYAH[sura+':'+w.aya]||{words:[]};
+      const r={aya:w.aya, word_idx:w.idx, status, kind:'scorer', expected:'', heard:''};
+      if(worst>=0) r.reason=scorerReason(clues.sym, worst);
+      STATE[key]=status;
+      ERRORS=ERRORS.filter(e=>!(e.aya===w.aya&&e.word_idx===w.idx));
+      if(worst>=0) ERRORS.push({aya:w.aya, word_idx:w.idx, word:(t.words[w.idx]||''),
+        expected:'', heard:'', kind:'scorer', reason:r.reason});
+      words.push(r);
+    }
+    return J({ok:true, passed:words.every(w=>w.status!=='bad'), words,
+              state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
   }
   function wavToFloat(buf){
     const dv=new DataView(buf), off=44, n=(buf.byteLength-off)/2;
@@ -908,6 +1034,10 @@ loadSettings();
   async function onChunk(opts){
     const tChunk=performance.now();
     await ensureEngine();
+    // Following the reciter needs muaalem; a phone with only the letter
+    // scorer's model judges selected whole verses.
+    if(MODELS.muaalem===false)
+      return J({error:T('المتابعة غير متاحة هنا: حدِّد آية كاملة','Live mode is off here: select a whole verse')});
     const partial = opts.body.get('partial')==='1';
     const seq = +(opts.body.get('seq')||0);
     const audio=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
@@ -1148,6 +1278,9 @@ loadSettings();
     if(u.indexOf('/selection')>=0 && opts && opts.body){
       try { return await onSelection(opts); }
       catch(e){ console.error('selection failed',e); return J({error:String(e)}); } }
+    if(u.indexOf('/scorer')>=0 && opts && opts.body){
+      try { return await onScorer(opts); }
+      catch(e){ console.error('scorer failed',e); ACC={sig:null, phrases:[]}; return J({error:String(e)}); } }
     if(u.indexOf('/chunk')>=0 && opts && opts.body){
       try { return await onChunk(opts); }
       catch(e){ console.error('chunk failed',e); return J({skipped:true,reason:'unclear'}); } }
@@ -1669,7 +1802,25 @@ const LETTER_TIP_EN={
   'ء':'a clean hamza from the deepest part of the throat'};
 
 // The reason WITHOUT the word prefix (side panel already shows the word).
+// What the letter scorer's mark means, from the sound it marked (its own
+// symbols): a held sound (ghunnah, madd), a vowel, or a letter.
+const SCORER_LETTER={'ʔ':'ء','b':'ب','t':'ت','θ':'ث','dʒ':'ج','ħ':'ح','x':'خ','d':'د','ð':'ذ',
+  'r':'ر','z':'ز','s':'س','ʃ':'ش','sˤ':'ص','dˤ':'ض','tˤ':'ط','ðˤ':'ظ','ʕ':'ع','ɣ':'غ','f':'ف',
+  'q':'ق','k':'ك','l':'ل','lˤ':'ل','m':'م','n':'ن','h':'ه','w':'و','j':'ي'};
+function scorerReason(sym,k){
+  const s=sym[k], held=(s==='m'||s==='n')&&(sym[k-1]===s||sym[k+1]===s);
+  if(held||s==='ŋ̃')
+    return {ar:'الغنّة: أطِلها قدر حركتين', en:'Ghunnah: hold it for two counts'};
+  if(/ː/.test(s)) return {ar:'المدّ: راجِع طول المدّ', en:'Madd: check how long you hold it'};
+  if(/^[aiu]ˤ?$/.test(s)) return {ar:'راجِع الحركة', en:'Check the harakah (vowel)'};
+  const L=SCORER_LETTER[s];
+  if(!L) return {ar:'أعِد قراءة الكلمة متمهّلًا', en:'Read the word again, slowly'};
+  const ar=`انطِق حرف «${L}» بوضوح`+(LETTER_TIP[L]?` — ${LETTER_TIP[L]}`:'');
+  const en=`Pronounce the letter «${L}» clearly`+(LETTER_TIP_EN[L]?` — ${LETTER_TIP_EN[L]}`:'');
+  return {ar, en};
+}
 function errorReason(e){
+  if(e.reason) return EN()?e.reason.en:e.reason.ar;
   const exp=e.expected||'', heard=e.heard||'';
   if(e.kind==='vowel'){
     const em=EN()?marksInEn(exp):marksIn(exp), hm=EN()?marksInEn(heard):marksIn(heard);
@@ -2599,7 +2750,7 @@ document.addEventListener('touchend',()=>{
 // selection is cleared.
 // ---------------------------------------------------------------------
 const LOOP={ctx:null,node:null,stream:null,buf:[],running:false,
-            busy:false,attempts:0,stop:false};
+            busy:false,attempts:0,stop:false,scorer:false,queue:[]};
 
 $('selPlay').onclick=playSelection;
 $('selClr').onclick=()=>{stopLoop();clearSel();};
@@ -2624,7 +2775,7 @@ function stopLoop(){
   try{LOOP.node&&LOOP.node.disconnect();}catch(e){}
   try{LOOP.ctx&&LOOP.ctx.close();}catch(e){}
   try{LOOP.stream&&LOOP.stream.getTracks().forEach(t=>t.stop());}catch(e){}
-  LOOP.ctx=LOOP.node=LOOP.stream=null;LOOP.buf=[];
+  LOOP.ctx=LOOP.node=LOOP.stream=null;LOOP.buf=[];LOOP.queue=[];
   LOOP.attempts=0;
   $('lvl').style.width='0';
 }
@@ -2632,6 +2783,13 @@ function stopLoop(){
 async function startLoop(){
   if(LOOP.running||!selActive()) return;
   if(S.live) stop();
+  // Whole verses selected on a phone with the letter scorer: it judges them.
+  // A phone with only the scorer's model (no muaalem) can judge nothing else.
+  LOOP.scorer=await scorerFits();
+  if(!LOOP.scorer && window.MUQRI_MODELS && window.MUQRI_MODELS.muaalem===false){
+    setBar('', T('حدِّد آيةً كاملة: من أول كلمة إلى آخرها','Select whole verses: first word to last'));
+    return;
+  }
 
   try{
     LOOP.stream=await navigator.mediaDevices.getUserMedia({audio:{
@@ -2653,7 +2811,9 @@ async function startLoop(){
   setBar('live',T('انطقها…','say it…'));
 
   LOOP.node.onaudioprocess=ev=>{
-    if(!LOOP.running||LOOP.busy) return;
+    // The scorer keeps listening while a phrase is checked: the rest of the
+    // verse is still being recited.
+    if(!LOOP.running||(LOOP.busy&&!LOOP.scorer)) return;
     const d=ev.inputBuffer.getChannelData(0);
     LOOP.buf.push(new Float32Array(d));
     let s=0;for(let i=0;i<d.length;i++)s+=d[i]*d[i];
@@ -2679,7 +2839,50 @@ async function startLoop(){
   sn.connect(LOOP.node);LOOP.node.connect(LOOP.ctx.destination);
 }
 
+// Do the selected words cover whole verses, and is the letter scorer here?
+async function scorerFits(){
+  try{ await window.muqriEngineReady(); }catch(e){}
+  if(!(await window.scorerAvailable())) return false;
+  const sura=+$('sura').value, spans=selSpans();
+  return spans.length>0 && spans.every(sp=>{
+    const v=MuqriScorer.verse(sura, sp.aya);
+    return v&&v.starts&&sp.from===0&&sp.to===v.starts.length-1;
+  });
+}
+
+// The letter scorer hears a verse in phrases (each pause sends one). They are
+// checked in the order said; until the verse has been heard to its end the
+// bar says to keep going.
+async function submitScorer(parts,sr){
+  const tot=parts.reduce((n,b)=>n+b.length,0);
+  if(tot<sr*SET.minSpeech||!selActive()) return;
+  LOOP.queue.push({parts,sr});
+  if(LOOP.busy) return;
+  LOOP.busy=true;
+  while(LOOP.queue.length&&LOOP.running&&selActive()){
+    const q=LOOP.queue.shift(), n=q.parts.reduce((k,b)=>k+b.length,0);
+    const all=new Float32Array(n);
+    let o=0;for(const b of q.parts){all.set(b,o);o+=b.length;}
+    const fd=new FormData();
+    fd.append('audio',encodeWav(downsample(all,q.sr,16000),16000),'s.wav');
+    fd.append('spans',JSON.stringify(selSpans()));
+    fd.append('sig',selSig());
+    setBar('think',T('يفحص…','checking…'),LOOP.attempts||undefined);
+    try{
+      const r=await fetch('/scorer',{method:'POST',body:fd}).then(x=>x.json());
+      if(r.noop) continue;
+      if(r.more){ setBar('live',T('أكمِل الآية…','keep going…'),LOOP.attempts||undefined); continue; }
+      LOOP.attempts++;
+      showAttempt(r);
+    }catch(err){
+      setBar('live','خطأ · أعد',LOOP.attempts);
+    }
+  }
+  LOOP.busy=false;
+}
+
 async function submitAttempt(parts,sr){
+  if(LOOP.scorer) return submitScorer(parts,sr);
   const tot=parts.reduce((n,b)=>n+b.length,0);
   if(tot<sr*SET.minSpeech||LOOP.busy||!selActive()) return;
   LOOP.busy=true;LOOP.attempts++;
@@ -2697,6 +2900,14 @@ async function submitAttempt(parts,sr){
     const r=await fetch('/selection',{method:'POST',body:fd})
                    .then(x=>x.json());
     if(r.noop){ LOOP.busy=false; return; }   // silence/noise: leave UI untouched
+    showAttempt(r);
+  }catch(err){
+    setBar('live','خطأ · أعد',LOOP.attempts);
+  }
+  LOOP.busy=false;
+}
+
+function showAttempt(r){
     if(r.state) paint(r);
 
     if(r.error||!r.ok){
@@ -2723,10 +2934,6 @@ async function submitAttempt(parts,sr){
         drawSel();
       }
     }
-  }catch(err){
-    setBar('live','خطأ · أعد',LOOP.attempts);
-  }
-  LOOP.busy=false;
 }
 
 // Listening style (reference audio):

@@ -47,6 +47,17 @@
     return t >= 0.5 ? a[lo + 1] - d * (1 - t) : a[lo] + d * t;
   }
 
+  // The laptop's loudness step before the model (dsp.normalise_rms): the
+  // whole stretch to -23 dBFS RMS, clipped to [-1, 1].
+  function normaliseRms(x) {
+    let s = 0;
+    for (let i = 0; i < x.length; i++) s += x[i] * x[i];
+    const rms = x.length ? Math.sqrt(s / x.length) : 0;
+    if (!(rms > 0)) return Float32Array.from(x);
+    const g = Math.pow(10, -23 / 20) / rms;
+    return Float32Array.from(x, v => Math.max(-1, Math.min(1, v * g)));
+  }
+
   // The model's raw output (MuqriNative.logProbs) as the weights learned it:
   // the laptop renormalises it once more and floors each probability at
   // 1e-12 (log -27.6) before scoring, so the phone must too.
@@ -202,7 +213,7 @@
 
   // What the model WROTE DOWN (best class per frame, repeats merged, blanks
   // and silence dropped), compared with the verse sound by sound.
-  function writeDown(lp, T, C, ref) {
+  function writtenDown(lp, T, C) {
     const heard = [];
     let prev = -1;
     for (let t = 0; t < T; t++) {
@@ -211,8 +222,9 @@
       if (k !== prev && k !== 0 && SYMBOLS[k - 1] !== SIL) heard.push(SYMBOLS[k - 1]);
       prev = k;
     }
-    return referenceFlags(ref, heard);
+    return heard;
   }
+  function writeDown(lp, T, C, ref) { return referenceFlags(ref, writtenDown(lp, T, C)); }
 
   // The duration check: a ghunnah (a run of 2+ m/n) or a madd held shorter
   // than expected, for this reciter's pace, gets a GOP-scale score -- alone
@@ -281,7 +293,11 @@
   // on the sound itself (a category) goes left for the sounds in its set,
   // right for the other sounds seen while learning; anything else is missing.
   let WEIGHTS = null;
-  function setWeights(w) { WEIGHTS = w; }
+  function setWeights(w) {      // the file also carries the model's vocab and the duration norms
+    WEIGHTS = w;
+    if (w.vocab) setVocab(w.vocab);
+    if (w.norms) setNorms(w.norms);
+  }
   function inSet(bits, v) { return (bits[v >>> 5] >>> (v & 31)) & 1; }
   function treeValue(nodes, x) {
     let nd = nodes[0];
@@ -328,7 +344,8 @@
   }
 
   // THE VERSES (verse_sounds.json): each verse's sounds as the weights
-  // learned them, one character per sound, and its madd counts.
+  // learned them, one character per sound, its madd counts, and the first
+  // sound of each word as the app numbers its words.
   let VERSES = null, DECODE = null;
   function setVerses(v) {
     VERSES = v;
@@ -337,7 +354,8 @@
   function verse(surah, ayah) {
     const e = VERSES && VERSES.verses[surah + ":" + ayah];
     if (!e) return null;
-    return { ref: e[0].split("").map(ch => DECODE.get(ch)), grades: e[1] ? e[1].split("") : null };
+    return { ref: e[0].split("").map(ch => DECODE.get(ch)), grades: e[1] ? e[1].split("") : null,
+             starts: e[2] || null };
   }
 
   // One recording of a whole verse: which sounds to mark.
@@ -369,7 +387,7 @@
     return clues;
   }
 
-  global.MuqriScorer = { setVocab, setNorms, setWeights, setVerses, verse, fromModel, letterClues,
-                         features, letterScores, cutoff, judgeVerse, forceAlign,
-                         referenceFlags, durationApply, deleteCost };
+  global.MuqriScorer = { setVocab, setNorms, setWeights, setVerses, verse, normaliseRms, fromModel,
+                         writtenDown, letterClues, features, letterScores, cutoff, judgeVerse,
+                         forceAlign, referenceFlags, durationApply, deleteCost };
 })(typeof window !== "undefined" ? window : globalThis);
