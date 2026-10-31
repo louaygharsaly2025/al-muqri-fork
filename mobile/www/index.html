@@ -766,13 +766,48 @@ loadSettings();
     }
     return {ref, grades:anyGrades?grades:null, words};
   }
-  // Has the model heard the first and the last word (half their sounds or
-  // more, as it wrote them down), and enough of the whole?
+  // WHERE THE RECITER IS. A run of one sound counts once here -- a shadda's
+  // two, a ghunnah's three, a long madd the model wrote twice -- so a slow,
+  // drawn-out recitation lines up as well as a quick one. `at` maps each
+  // kept sound back to the verse's own numbering.
+  function runsOf(seq){
+    const out=[], at=[];
+    seq.forEach((s,i)=>{ if(s!==out[out.length-1]){ out.push(s); at.push(i); } });
+    return {out, at};
+  }
+  // How far into `ref` the sounds `heard` reach when lined up from its start
+  // (match +1, anything else -1, the rest of `ref` free), and the score there;
+  // the nearer end wins a tie.
+  function reach(heard, ref){
+    const n=ref.length;
+    let prev=new Int32Array(n+1), cur=new Int32Array(n+1);
+    for(let j=0;j<=n;j++) prev[j]=-j;
+    for(let i=1;i<=heard.length;i++){
+      cur[0]=-i;
+      for(let j=1;j<=n;j++)
+        cur[j]=Math.max(prev[j-1]+(heard[i-1]===ref[j-1]?1:-1), prev[j]-1, cur[j-1]-1);
+      const t=prev; prev=cur; cur=t;
+    }
+    let end=0;
+    for(let j=1;j<=n;j++) if(prev[j]>prev[end]) end=j;
+    return {end, score:prev[end]};
+  }
+  // Was the selection / verse run heard from its first word through to its
+  // last? Lined up forwards, the sounds must reach its last or second-last
+  // sound (the model may drop a soft final one); lined up backwards, its
+  // first or second. Halfway into the last word was not enough: a verse
+  // said in short phrases was judged before its last phrase came. Returns
+  // how well it fits (score per sound, up to 1), or 0 when not heard through.
   function heardThrough(heard, tg){
-    if(heard.length<0.6*tg.ref.length) return false;
-    const f=MuqriScorer.referenceFlags(tg.ref, heard);
-    const ok=w=>{ let n=0; for(let k=w.from;k<w.to;k++) n+=!f[k]; return w.to>w.from && n>=(w.to-w.from)/2; };
-    return ok(tg.words[0]) && ok(tg.words[tg.words.length-1]);
+    const H=runsOf(heard).out, R=runsOf(tg.ref);
+    const ratio=H.length/R.out.length;
+    if(ratio<0.6||ratio>1.5) return 0;
+    const first=tg.words[0], last=tg.words[tg.words.length-1];
+    const fw=reach(H, R.out);
+    if(!fw.end||R.at[fw.end-1]<Math.max(last.from, last.to-2)) return 0;
+    const bw=reach(H.slice().reverse(), R.out.slice().reverse());
+    if(!bw.end||R.at[R.out.length-bw.end]>Math.min(first.to-1, first.from+1)) return 0;
+    return fw.score/R.out.length;
   }
   // Phrases heard so far for the selection being recited, cleared when it is
   // judged or the selection changes.
@@ -793,7 +828,7 @@ loadSettings();
     let from=-1;
     for(let k=ACC.phrases.length-1;k>=0;k--){
       const heard=[].concat(...ACC.phrases.slice(k).map(p=>p.heard));
-      if(heardThrough(heard, tg)){ from=k; break; }
+      if(heardThrough(heard, tg)>=0.3){ from=k; break; }
     }
     const snap={state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length};
     if(from<0){
@@ -876,9 +911,14 @@ loadSettings();
     if(LV.key!==key) LV={key, phrases:[], lastAya:0}; // another page: start afresh
     const trimmed=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
     if(!hasSpeech(trimmed)) return snap({skipped:true, reason:'quiet'});
-    LV.phrases.push(await phraseLogProbs(trimmed));
-    if(LV.phrases.length>8) LV.phrases.shift();
+    const ph=await phraseLogProbs(trimmed);
+    LV.phrases.push(ph);
+    if(LV.phrases.length>30) LV.phrases.shift();      // a long verse said in many short phrases
+    const tPlace=performance.now();
     const found=placeOnPage(LV.phrases);
+    console.log('[scorer] heard: '+ph.heard.join(' ')+' | phrases '+LV.phrases.length
+      +' | '+(found?'verse '+found.ayat.join('+')+' fit '+found.fit.toFixed(2)+' from phrase '+(found.k+1):'no verse yet')
+      +' ('+Math.round(performance.now()-tPlace)+' ms)');
     if(!found) return snap({partial:false, seq});
     const use=LV.phrases.slice(found.k); LV.phrases=[];
     if(!judgePhrases(LIVE.sura, found.tg, use)) return snap({partial:false, seq});
@@ -886,24 +926,26 @@ loadSettings();
     return snap({ayah_idx:LIVE.ayat.indexOf(lastAya), partial:false, seq});
   }
   // Which verse(s) of the page were just recited, and from which phrase on:
-  // the run of 1-3 verses heard through to its end (heardThrough) whose sounds
-  // the model's write-down matches best, its length close to theirs. Verses
-  // that read the same (a refrain such as فَبِأَيِّ آلَاءِ رَبِّكُمَا تُكَذِّبَانِ)
-  // fit equally: the first one after the verse judged last is taken.
+  // the run of 1-3 verses heard through from its first word to its last
+  // (heardThrough) that the model's write-down fits best. Verses that read
+  // the same (a refrain such as فَبِأَيِّ آلَاءِ رَبِّكُمَا تُكَذِّبَانِ) fit
+  // equally: the first one after the verse judged last is taken.
   function placeOnPage(phrases){
     const ayat=LIVE.ayat, sura=LIVE.sura;
+    const runs=[];
+    for(let i=0;i<ayat.length;i++) for(let n=1;n<=3&&i+n<=ayat.length;n++){
+      const run=ayat.slice(i, i+n), tg=scorerTarget(sura, run.map(aya=>({aya})));
+      if(tg) runs.push({run, tg, len:runsOf(tg.ref).out.length});
+    }
     let best=null;
     for(let k=phrases.length-1;k>=0;k--){
       const heard=[].concat(...phrases.slice(k).map(p=>p.heard));
-      for(let i=0;i<ayat.length;i++) for(let n=1;n<=3&&i+n<=ayat.length;n++){
-        const run=ayat.slice(i, i+n), tg=scorerTarget(sura, run.map(aya=>({aya})));
-        if(!tg) continue;
-        const ratio=heard.length/tg.ref.length;
-        if(ratio<0.6||ratio>1.4||!heardThrough(heard, tg)) continue;
-        const f=MuqriScorer.referenceFlags(tg.ref, heard);
-        const fit=f.filter(x=>!x).length/tg.ref.length-0.5*Math.abs(1-ratio);
+      const h=runsOf(heard).out.length;
+      for(const {run, tg, len} of runs){
+        if(h<0.6*len||h>1.5*len) continue;              // cheap check before lining up
+        const fit=heardThrough(heard, tg);
         const ahead=(run[0]-LV.lastAya-1+100000)%100000;
-        if(fit>=0.5&&(!best||fit>best.fit+1e-9||(Math.abs(fit-best.fit)<=1e-9&&ahead<best.ahead)))
+        if(fit>=0.3&&(!best||fit>best.fit+1e-9||(Math.abs(fit-best.fit)<=1e-9&&ahead<best.ahead)))
           best={k, tg, ayat:run, fit, ahead};
       }
     }
