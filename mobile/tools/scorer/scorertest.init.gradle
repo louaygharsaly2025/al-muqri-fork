@@ -1,0 +1,6 @@
+// Debug build installed BESIDE the phone's Al-Muqri (not over it): own app id.
+allprojects {
+    plugins.withId("com.android.application") {
+        android.buildTypes.matching { it.name == "debug" }.all { applicationIdSuffix = ".scorertest" }
+    }
+}

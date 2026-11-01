@@ -1,0 +1,7 @@
+# What these scripts make stays on this PC: model output, exam features and
+# learner audio (phone_waves.bin) must never be committed.
+*.bin
+*.pkl
+*.json
+*.log
+*.apks
