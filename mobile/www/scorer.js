@@ -229,6 +229,54 @@
   }
   function writeDown(lp, T, C, ref) { return referenceFlags(ref, writtenDown(lp, T, C)); }
 
+  // WHERE THE VERSE SITS in a recording, by the model's write-down. Sounds it
+  // wrote before the verse's first sound or after its last -- a breath, the
+  // next verse begun, a ta'awwudh said in the same breath -- are cut off, so
+  // forced alignment does not pile them onto the verse's first or last word
+  // (ٱلْمُسْتَقِيمَ went red with a stray "m a ʔ" after it). A held last sound
+  // written twice stays; so does everything when there is nothing extra.
+  // The write-down is lined up with the verse whole, its own ends free.
+  // Returns [from, to) in frames.
+  function verseSpan(lp, T, C, ref, minAfter) {
+    const em = [];                       // each written sound and its frames
+    let prev = -1;
+    for (let t = 0; t < T; t++) {
+      let k = 0;
+      for (let c = 1; c < C; c++) if (lp[t * C + c] > lp[t * C + k]) k = c;
+      if (k !== 0 && SYMBOLS[k - 1] !== SIL) {
+        if (k !== prev) em.push({ s: SYMBOLS[k - 1], from: t, to: t + 1 });
+        else em[em.length - 1].to = t + 1;
+      }
+      prev = k;
+    }
+    const m = em.length, n = ref.length, W = n + 1;
+    if (!m || !n) return [0, T];
+    const sc = new Int32Array((m + 1) * W);
+    for (let j = 0; j <= n; j++) sc[j] = -j;              // sounds before: free
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        sc[i * W + j] = Math.max(sc[(i - 1) * W + j - 1] + (em[i - 1].s === ref[j - 1] ? 1 : -1),
+                                 sc[i * W + j - 1] - 1, sc[(i - 1) * W + j] - 1);
+      }
+    }
+    let end = m;                                        // sounds after: free (keep more on a tie)
+    for (let i = m - 1; i >= 1; i--) if (sc[i * W + n] > sc[end * W + n]) end = i;
+    let i = end, j = n;
+    while (j > 0 && i > 0) {
+      const cur = sc[i * W + j];
+      if (cur === sc[(i - 1) * W + j - 1] + (em[i - 1].s === ref[j - 1] ? 1 : -1)) { i--; j--; }
+      else if (cur === sc[i * W + j - 1] - 1) j--;
+      else i--;
+    }
+    const start = i;
+    if (start >= end) return [0, T];
+    let last = end;
+    while (last < m && em[last].s === em[end - 1].s) last++;   // a held last sound
+    const from = start > 0 ? Math.min(em[start].from - 1, em[start - 1].to + 2) : 0;
+    const to = m - last >= (minAfter || 1) ? Math.max(em[last - 1].to + 1, em[last].from - 2) : T;
+    return [Math.max(0, from), Math.min(T, to)];
+  }
+
   // The duration check: a ghunnah (a run of 2+ m/n) or a madd held shorter
   // than expected, for this reciter's pace, gets a GOP-scale score -- alone
   // for a ghunnah (GOP cannot hear its length), the worse of the two for a
@@ -391,6 +439,6 @@
   }
 
   global.MuqriScorer = { setVocab, setNorms, setWeights, setVerses, verse, normaliseRms, fromModel,
-                         writtenDown, letterClues, features, letterScores, cutoff, judgeVerse,
+                         writtenDown, verseSpan, letterClues, features, letterScores, cutoff, judgeVerse,
                          forceAlign, referenceFlags, durationApply, deleteCost };
 })(typeof window !== "undefined" ? window : globalThis);

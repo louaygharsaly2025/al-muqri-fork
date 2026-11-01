@@ -885,10 +885,17 @@ loadSettings();
   // The scorer's verdict on verses heard in these phrases: each word green or
   // red (red when one of its sounds is marked), into STATE / ERRORS.
   function judgePhrases(sura, tg, use){
-    const C=use[0].C, TT=use.reduce((n,p)=>n+p.T, 0), raw=new Float32Array(TT*C);
-    let at=0; for(const p of use){ raw.set(p.lp, at); at+=p.T*C; }
+    const C=use[0].C, TT=use.reduce((n,p)=>n+p.T, 0), all=new Float32Array(TT*C);
+    let at=0; for(const p of use){ all.set(p.lp, at); at+=p.T*C; }
     const tScore=performance.now();
-    const clues=MuqriScorer.letterClues(MuqriScorer.fromModel(raw, TT, C), TT, C, tg.ref, tg.grades);
+    // Sounds before the verse's first or after its last (two or more: a
+    // breath, the next verse joined on, a ta'awwudh) are cut off first, so
+    // they are not piled onto its first or last word. Never more than 40%.
+    let [a, z]=MuqriScorer.verseSpan(all, TT, C, tg.ref, 2);
+    if(z-a<0.6*TT){ a=0; z=TT; }
+    if(a>0||z<TT) console.log('[scorer] cut sounds outside the verse: frames 0-'+a+' and '+z+'-'+TT);
+    const raw=all.subarray(a*C, z*C), TV=z-a;
+    const clues=MuqriScorer.letterClues(MuqriScorer.fromModel(raw, TV, C), TV, C, tg.ref, tg.grades);
     if(!clues) return null;
     const scores=MuqriScorer.letterScores(clues.features), cut=MuqriScorer.cutoff('normal');
     console.log('[perf] scorer judge '+Math.round(performance.now()-tScore)+'ms');
