@@ -799,16 +799,21 @@ loadSettings();
   // first or second. Halfway into the last word was not enough: a verse
   // said in short phrases was judged before its last phrase came. Returns
   // how well it fits (score per sound, up to 1), or 0 when not heard through.
-  // `loose`: into the last word and back into the first is enough -- once
-  // the reciter has moved on to another verse or pressed Stop, a sound the
-  // recording clipped at either end must not leave the verse unjudged.
+  // `loose` (true): into the last word and back into the first is enough --
+  // once the reciter has moved on to another verse or pressed Stop, a sound
+  // the recording clipped at either end must not leave the verse unjudged.
+  // 'exact': the very last sound must be heard -- a verse judged at a word
+  // gap, before the pause that ends the phrase, must not lose its final
+  // consonant to a closure inside the last word.
   function heardThrough(heard, tg, loose){
     const H=runsOf(heard).out, R=runsOf(tg.ref);
     const ratio=H.length/R.out.length;
     if(ratio<0.6||ratio>1.5) return 0;
     const first=tg.words[0], last=tg.words[tg.words.length-1];
     const fw=reach(H, R.out);
-    if(!fw.end||R.at[fw.end-1]<(loose?last.from:Math.max(last.from, last.to-2))) return 0;
+    if(loose==='exact'){ if(fw.end<R.out.length) return 0; }
+    else if(!fw.end||R.at[fw.end-1]<(loose?last.from:Math.max(last.from, last.to-2))) return 0;
+    loose=loose===true;
     const bw=reach(H.slice().reverse(), R.out.slice().reverse());
     if(!bw.end||R.at[R.out.length-bw.end]>(loose?first.to-1:Math.min(first.to-1, first.from+1))) return 0;
     return fw.score/R.out.length;
@@ -940,24 +945,42 @@ loadSettings();
     const audio=wavToFloat(await opts.body.get('audio').arrayBuffer());
     if(CUR.seq!==seq) CUR={seq, done:0, parts:[]};
     if(partial){
-      // A second or more of new audio: run it now.
-      if(audio.length-CUR.done>=16000 && hasSpeech(audio.subarray(CUR.done))){
+      // A fifth of a second or more of new audio (a word): run it now.
+      if(audio.length-CUR.done>=3200 && hasSpeech(audio.subarray(CUR.done))){
         CUR.parts.push(await phraseLogProbs(audio.subarray(CUR.done), audio));
         CUR.done=audio.length;
+        // NO WAITING FOR THE PAUSE. A partial comes at a word gap; if the
+        // verse's very last sound has just been heard, it is judged now, not
+        // after the half-second silence that ends the phrase. What follows in
+        // this phrase starts afresh.
+        const so=joinParts(CUR.parts), found=placeOnPage(LV.phrases.concat([so]), 'exact');
+        if(found){
+          const use=LV.phrases.concat([so]).slice(found.k);
+          console.log('[scorer] at a word gap: verse '+found.ayat.join('+')+' fit '+found.fit.toFixed(2));
+          if(found.k>0) pendingBefore(found.k);
+          LV.phrases=[]; CUR.parts=[]; HEARD={};
+          if(judgePhrases(LIVE.sura, found.tg, use)){
+            LV.lastAya=found.ayat[found.ayat.length-1];
+            return snap({ayah_idx:LIVE.ayat.indexOf(LV.lastAya), partial:true, seq});
+          }
+        }
         const at=tintHeard();
         return snap(Object.assign({partial:true, seq}, at>=0?{ayah_idx:at}:{}));
       }
       return snap({skipped:true, reason:'partial'});
     }
     let ph;
+    const rest=audio.subarray(CUR.done);
     if(CUR.parts.length){
       const tRest=performance.now();
       // The rest since the last partial (under 0.1 s is left out).
-      if(audio.length-CUR.done>=1600) CUR.parts.push(await phraseLogProbs(audio.subarray(CUR.done), audio));
-      const C=CUR.parts[0].C, T=CUR.parts.reduce((n,p)=>n+p.T, 0), lp=new Float32Array(T*C);
-      let o=0; for(const p of CUR.parts){ lp.set(p.lp, o); o+=p.T*C; }
-      ph={lp, T, C, heard:[].concat(...CUR.parts.map(p=>p.heard))};
+      if(rest.length>=1600) CUR.parts.push(await phraseLogProbs(rest, audio));
+      ph=joinParts(CUR.parts);
       console.log('[perf] scorer phrase end: '+CUR.parts.length+' pieces, rest '+Math.round(performance.now()-tRest)+'ms');
+    }else if(CUR.done>0){
+      // A verse was judged at a word gap inside this phrase: only what came
+      // after it is new.
+      if(rest.length>=1600 && hasSpeech(rest)) ph=await phraseLogProbs(rest, audio);
     }else if(hasSpeech(audio)){
       ph=await phraseLogProbs(audio);
     }
@@ -974,30 +997,37 @@ loadSettings();
       +' | '+(found?'verse '+found.ayat.join('+')+' fit '+found.fit.toFixed(2)+' from phrase '+(found.k+1):'no verse yet')
       +(stopped?' | stopped':'')+' ('+Math.round(performance.now()-tPlace)+' ms)');
     let judged=null;
-    const judge=(f, use)=>{
-      if(!judgePhrases(LIVE.sura, f.tg, use)) return;
-      LV.lastAya=f.ayat[f.ayat.length-1]; judged=LV.lastAya;
-    };
-    // A verse left pending before this one (its last sound or two clipped):
-    // the reciter has moved on, so it is judged if heard into its last word.
-    const pending=n=>{
-      if(n<=0) return;
-      const f=placeOnPage(LV.phrases.slice(0, n), true);
-      if(f){ judge(f, LV.phrases.slice(f.k, n)); console.log('[scorer] moved on: verse '+f.ayat.join('+')+' judged loosely'); }
-    };
     if(found){
-      pending(found.k);
-      judge(found, LV.phrases.slice(found.k)); LV.phrases=[]; HEARD={};
+      judged=pendingBefore(found.k);
+      if(judgePhrases(LIVE.sura, found.tg, LV.phrases.slice(found.k)))
+        judged=LV.lastAya=found.ayat[found.ayat.length-1];
+      LV.phrases=[];
     }else if(stopped){
-      pending(LV.phrases.length); LV.phrases=[]; HEARD={};
+      judged=pendingBefore(LV.phrases.length); LV.phrases=[];
     }else if(LV.phrases.length>=2 && ph && opensVerse(ph.heard)){
-      const n=LV.phrases.length-1, before=LV.lastAya;
-      pending(n);
-      if(LV.lastAya!==before) LV.phrases=LV.phrases.slice(n);
+      const n=LV.phrases.length-1;
+      judged=pendingBefore(n);
+      if(judged!==null) LV.phrases=LV.phrases.slice(n);
     }
     if(judged!==null) HEARD={};
     const at=judged!==null?LIVE.ayat.indexOf(judged):tintHeard();
     return snap(Object.assign({partial:false, seq}, at>=0?{ayah_idx:at}:{}));
+  }
+  // The phrase's pieces run so far, as one.
+  function joinParts(parts){
+    const C=parts[0].C, T=parts.reduce((n,p)=>n+p.T, 0), lp=new Float32Array(T*C);
+    let o=0; for(const p of parts){ lp.set(p.lp, o); o+=p.T*C; }
+    return {lp, T, C, heard:[].concat(...parts.map(p=>p.heard))};
+  }
+  // A verse left pending in the first `n` phrases (its last sound or two
+  // clipped): the reciter has moved on, so it is judged if heard into its
+  // last word. Returns the verse judged last, or null.
+  function pendingBefore(n){
+    if(n<=0) return null;
+    const f=placeOnPage(LV.phrases.slice(0, n), true);
+    if(!f||!judgePhrases(LIVE.sura, f.tg, LV.phrases.slice(f.k, n))) return null;
+    console.log('[scorer] moved on: verse '+f.ayat.join('+')+' judged loosely');
+    return LV.lastAya=f.ayat[f.ayat.length-1];
   }
   // Does this phrase open a verse of the page (its first sounds line up with
   // a verse's start)?
@@ -2144,7 +2174,8 @@ async function send(f32, partial, seq){
   // Finals always go through. Partials are skipped while anything is in flight
   // -- the next boundary will send a longer one anyway, and queueing them would
   // just spend inference on audio that is already superseded.
-  if(partial && S.busy) return;
+  // (The letter scorer's partials queue instead: each one carries a word.)
+  if(partial && S.busy && !scorerLive()) return;
   if(!partial && S.busy) S.queued++;        // recorded, but do not drop a final
   S.busy=true;
   try{
@@ -3184,6 +3215,11 @@ $('segNorm').onclick=()=>{
 setListenMode(false);   // default = Tajweed
 
 // ---------- recording ----------
+// Live mode on the letter scorer (a phone with only its model): shorter
+// pieces, and phrases down to 0.4 s.
+function scorerLive(){
+  return !!(window.MUQRI_MODELS&&MUQRI_MODELS.muaalem===false&&MUQRI_MODELS.scorer);
+}
 function flushPhrase(sr){
   const tot=S.phrase.reduce((n,b)=>n+b.length,0);
   S.speaking=false;S.silentFor=0;
@@ -3193,8 +3229,7 @@ function flushPhrase(sr){
   S.phraseSeq++; S.sentUpTo=0;
   // The letter scorer needs every word of a verse, a short last word after a
   // pause included, so it takes phrases down to 0.4 s.
-  const scorerOnly=window.MUQRI_MODELS&&MUQRI_MODELS.muaalem===false&&MUQRI_MODELS.scorer;
-  if(tot < sr*(scorerOnly?0.4:MIN_PHRASE_S)) return false;
+  if(tot < sr*(scorerLive()?0.4:MIN_PHRASE_S)) return false;
   const all=new Float32Array(tot);
   let o=0;for(const b of parts){all.set(b,o);o+=b.length;}
   send(downsample(all,sr,16000), false, seq);
@@ -3207,7 +3242,7 @@ function flushPhrase(sr){
 // phrase; only the newest 4-second window costs inference.
 function sendPartial(sr){
   const tot=S.phrase.reduce((n,b)=>n+b.length,0);
-  if(tot < sr*MIN_PHRASE_S) return;
+  if(tot < sr*(scorerLive()?0.4:MIN_PHRASE_S)) return;
   const all=new Float32Array(tot);
   let o=0; for(const b of S.phrase){ all.set(b,o); o+=b.length; }
   send(downsample(all,sr,16000), true, S.phraseSeq);
@@ -3297,11 +3332,15 @@ async function start(){
       const grown = tot - S.sentUpTo;
       // enough new audio to be worth decoding (the model window is 4s, but a
       // short whole-word chunk still decodes fine and feels far more responsive)
-      const MIN_NEW = Math.floor(sr*MIN_PHRASE_S);
+      // The letter scorer takes the new audio at EVERY word gap (a quarter
+      // second or more), so a verse's last word has been heard -- and the
+      // verse judged -- as the reciter stops, not after the pause.
+      const sc=scorerLive();
+      const MIN_NEW = Math.floor(sr*(sc?0.25:MIN_PHRASE_S));
       if(grown >= MIN_NEW){
         // at a word gap: silence has just started but has not ended the phrase
         const atGap = S.silentFor>0 && S.silentFor<SIL_HOLD_MS;
-        const ceiling = grown >= Math.floor(sr*4);
+        const ceiling = grown >= Math.floor(sr*(sc?2:4));
         if(atGap || ceiling){
           S.sentUpTo = tot;
           sendPartial(sr);
