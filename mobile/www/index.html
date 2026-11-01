@@ -119,6 +119,7 @@
   .ayah.basmalah .hk{color:inherit}
   .w{padding:2px 5px;border-radius:6px;transition:background .3s,color .3s}
   .w.good{color:var(--ok);background:rgba(63,169,106,.12)}
+  .w.heard{background:rgba(201,162,39,.18)}   /* heard, verdict still to come */
   .w.bad{color:var(--bad);background:rgba(217,83,79,.2);
     box-shadow:0 0 0 1px var(--bad);cursor:pointer}
   .w.bad:hover{background:rgba(217,83,79,.34)}
@@ -798,15 +799,18 @@ loadSettings();
   // first or second. Halfway into the last word was not enough: a verse
   // said in short phrases was judged before its last phrase came. Returns
   // how well it fits (score per sound, up to 1), or 0 when not heard through.
-  function heardThrough(heard, tg){
+  // `loose`: into the last word and back into the first is enough -- once
+  // the reciter has moved on to another verse or pressed Stop, a sound the
+  // recording clipped at either end must not leave the verse unjudged.
+  function heardThrough(heard, tg, loose){
     const H=runsOf(heard).out, R=runsOf(tg.ref);
     const ratio=H.length/R.out.length;
     if(ratio<0.6||ratio>1.5) return 0;
     const first=tg.words[0], last=tg.words[tg.words.length-1];
     const fw=reach(H, R.out);
-    if(!fw.end||R.at[fw.end-1]<Math.max(last.from, last.to-2)) return 0;
+    if(!fw.end||R.at[fw.end-1]<(loose?last.from:Math.max(last.from, last.to-2))) return 0;
     const bw=reach(H.slice().reverse(), R.out.slice().reverse());
-    if(!bw.end||R.at[R.out.length-bw.end]>Math.min(first.to-1, first.from+1)) return 0;
+    if(!bw.end||R.at[R.out.length-bw.end]>(loose?first.to-1:Math.min(first.to-1, first.from+1))) return 0;
     return fw.score/R.out.length;
   }
   // Phrases heard so far for the selection being recited, cleared when it is
@@ -852,8 +856,10 @@ loadSettings();
   // two at least once it passes 2.5 s, each cut at the quietest moment near
   // an even split, so the native pool's two threads share the wait (an S10
   // took 1.7 s for one 4.8 s window).
-  async function phraseLogProbs(raw){
-    const audio=MuqriScorer.normaliseRms(raw);
+  // `ref`: a piece of a phrase is levelled by the phrase so far (live mode
+  // runs each piece as it comes).
+  async function phraseLogProbs(raw, ref){
+    const audio=MuqriScorer.normaliseRms(raw, ref);
     const W=64000, n=Math.max(audio.length>=40000?2:1, Math.ceil(audio.length/W)), cuts=[0];
     for(let i=1;i<n;i++){
       const aim=Math.round(i*audio.length/n);
@@ -903,47 +909,134 @@ loadSettings();
     return words;
   }
 
-  // LIVE MODE WITH THE SCORER. Each finished phrase (a pause ends it) goes
-  // through the model once; the phrases since the last judged verse are lined
-  // up with the verses on the page, and the verse -- or run of up to three --
-  // heard through to its end is judged and painted. Partials are not used:
-  // the loudness step needs the whole phrase. Phrases are handled in the
-  // order they were said.
+  // LIVE MODE WITH THE SCORER. The model works WHILE the verse is recited:
+  // each partial (sent at a word gap) has its new audio run at once,
+  // levelled by the phrase so far, and the words heard so far are tinted; at
+  // the phrase's end (a pause) only the rest is left to run. The phrases
+  // since the last judged verse are then lined up with the verses on the
+  // page, and the verse -- or run of up to three -- heard through to its end
+  // is judged and painted. Everything is handled in the order it was said.
   let LV={key:null, phrases:[], lastAya:0}, LV_CHAIN=Promise.resolve();
+  let CUR={seq:-1, done:0, parts:[]};   // the phrase being recited: what has run
+  let HEARD={};                         // words heard, verdict still to come
   function onChunkScorer(opts){
-    const snap=extra=>J(Object.assign({state:Object.assign({},STATE), errors:ERRORS.slice(),
+    const snap=extra=>J(Object.assign({state:Object.assign({},STATE,HEARD), errors:ERRORS.slice(),
                                        n_errors:ERRORS.length}, extra||{}));
-    if(opts.body.get('partial')==='1') return snap({skipped:true, reason:'partial'});
     const run=LV_CHAIN.then(()=>chunkScorer(opts, snap));
     LV_CHAIN=run.catch(()=>{});
     return run;
   }
   async function chunkScorer(opts, snap){
-    const seq=+(opts.body.get('seq')||0);
+    const seq=+(opts.body.get('seq')||0), partial=opts.body.get('partial')==='1';
     const key=LIVE.sura+':'+LIVE.ayat.join(',');
-    if(LV.key!==key) LV={key, phrases:[], lastAya:0}; // another page: start afresh
+    if(LV.key!==key){ LV={key, phrases:[], lastAya:0}; HEARD={}; }  // another page: start afresh
     const audio=wavToFloat(await opts.body.get('audio').arrayBuffer());
-    if(!hasSpeech(audio)) return snap({skipped:true, reason:'quiet'});
-    const ph=await phraseLogProbs(audio);
-    LV.phrases.push(ph);
+    if(CUR.seq!==seq) CUR={seq, done:0, parts:[]};
+    if(partial){
+      // A second or more of new audio: run it now.
+      if(audio.length-CUR.done>=16000 && hasSpeech(audio.subarray(CUR.done))){
+        CUR.parts.push(await phraseLogProbs(audio.subarray(CUR.done), audio));
+        CUR.done=audio.length;
+        const at=tintHeard();
+        return snap(Object.assign({partial:true, seq}, at>=0?{ayah_idx:at}:{}));
+      }
+      return snap({skipped:true, reason:'partial'});
+    }
+    let ph;
+    if(CUR.parts.length){
+      const tRest=performance.now();
+      // The rest since the last partial (under 0.1 s is left out).
+      if(audio.length-CUR.done>=1600) CUR.parts.push(await phraseLogProbs(audio.subarray(CUR.done), audio));
+      const C=CUR.parts[0].C, T=CUR.parts.reduce((n,p)=>n+p.T, 0), lp=new Float32Array(T*C);
+      let o=0; for(const p of CUR.parts){ lp.set(p.lp, o); o+=p.T*C; }
+      ph={lp, T, C, heard:[].concat(...CUR.parts.map(p=>p.heard))};
+      console.log('[perf] scorer phrase end: '+CUR.parts.length+' pieces, rest '+Math.round(performance.now()-tRest)+'ms');
+    }else if(hasSpeech(audio)){
+      ph=await phraseLogProbs(audio);
+    }
+    const stopped=opts.body.get('stop')==='1';
+    CUR={seq:-1, done:0, parts:[]};
+    // Silence: nothing to add -- unless it is Stop's own note (Stop pressed
+    // after a pause), which still settles a verse left pending.
+    if(!ph && !(stopped && LV.phrases.length)) return snap({skipped:true, reason:'quiet'});
+    if(ph) LV.phrases.push(ph);
     if(LV.phrases.length>30) LV.phrases.shift();      // a long verse said in many short phrases
     const tPlace=performance.now();
-    const found=placeOnPage(LV.phrases);
-    console.log('[scorer] heard: '+ph.heard.join(' ')+' | phrases '+LV.phrases.length
+    const found=ph?placeOnPage(LV.phrases):null;
+    console.log('[scorer] heard: '+(ph?ph.heard.join(' '):'(nothing)')+' | phrases '+LV.phrases.length
       +' | '+(found?'verse '+found.ayat.join('+')+' fit '+found.fit.toFixed(2)+' from phrase '+(found.k+1):'no verse yet')
-      +' ('+Math.round(performance.now()-tPlace)+' ms)');
-    if(!found) return snap({partial:false, seq});
-    const use=LV.phrases.slice(found.k); LV.phrases=[];
-    if(!judgePhrases(LIVE.sura, found.tg, use)) return snap({partial:false, seq});
-    const lastAya=LV.lastAya=found.ayat[found.ayat.length-1];
-    return snap({ayah_idx:LIVE.ayat.indexOf(lastAya), partial:false, seq});
+      +(stopped?' | stopped':'')+' ('+Math.round(performance.now()-tPlace)+' ms)');
+    let judged=null;
+    const judge=(f, use)=>{
+      if(!judgePhrases(LIVE.sura, f.tg, use)) return;
+      LV.lastAya=f.ayat[f.ayat.length-1]; judged=LV.lastAya;
+    };
+    // A verse left pending before this one (its last sound or two clipped):
+    // the reciter has moved on, so it is judged if heard into its last word.
+    const pending=n=>{
+      if(n<=0) return;
+      const f=placeOnPage(LV.phrases.slice(0, n), true);
+      if(f){ judge(f, LV.phrases.slice(f.k, n)); console.log('[scorer] moved on: verse '+f.ayat.join('+')+' judged loosely'); }
+    };
+    if(found){
+      pending(found.k);
+      judge(found, LV.phrases.slice(found.k)); LV.phrases=[]; HEARD={};
+    }else if(stopped){
+      pending(LV.phrases.length); LV.phrases=[]; HEARD={};
+    }else if(LV.phrases.length>=2 && ph && opensVerse(ph.heard)){
+      const n=LV.phrases.length-1, before=LV.lastAya;
+      pending(n);
+      if(LV.lastAya!==before) LV.phrases=LV.phrases.slice(n);
+    }
+    if(judged!==null) HEARD={};
+    const at=judged!==null?LIVE.ayat.indexOf(judged):tintHeard();
+    return snap(Object.assign({partial:false, seq}, at>=0?{ayah_idx:at}:{}));
+  }
+  // Does this phrase open a verse of the page (its first sounds line up with
+  // a verse's start)?
+  function opensVerse(heard){
+    const H=runsOf(heard).out;
+    if(H.length<4) return false;
+    for(const aya of LIVE.ayat){
+      const v=MuqriScorer.verse(LIVE.sura, aya); if(!v) continue;
+      const R=runsOf(v.ref).out, r=reach(H.slice(0, Math.min(H.length, R.length)), R);
+      if(r.end>=4 && r.score>=0.6*r.end) return true;
+    }
+    return false;
+  }
+  // Tint the words heard so far of the verse being recited: the page verse
+  // whose start the latest phrases (and the phrase in progress) line up with
+  // best, up to the sound they reach. Returns that verse's place on the page,
+  // or -1.
+  function tintHeard(){
+    HEARD={};
+    const cur=[].concat(...CUR.parts.map(p=>p.heard));
+    let best=null;
+    for(let k=LV.phrases.length;k>=Math.max(0, LV.phrases.length-6);k--){
+      const H=runsOf([].concat(...LV.phrases.slice(k).map(p=>p.heard), cur)).out;
+      if(H.length<3) continue;
+      for(const aya of LIVE.ayat){
+        const v=MuqriScorer.verse(LIVE.sura, aya); if(!v||!v.starts) continue;
+        const R=runsOf(v.ref), r=reach(H, R.out);
+        if(r.end<2||r.score<3||r.score<0.4*r.end) continue;
+        const ahead=(aya-LV.lastAya-1+100000)%100000;
+        if(!best||r.score>best.score||(r.score===best.score&&ahead<best.ahead))
+          best={aya, v, upTo:R.at[r.end-1], score:r.score, ahead};
+      }
+    }
+    if(!best) return -1;
+    best.v.starts.forEach((s,w)=>{
+      const key=best.aya+':'+w;
+      if(s<=best.upTo) HEARD[key]='heard';
+    });
+    return LIVE.ayat.indexOf(best.aya);
   }
   // Which verse(s) of the page were just recited, and from which phrase on:
   // the run of 1-3 verses heard through from its first word to its last
   // (heardThrough) that the model's write-down fits best. Verses that read
   // the same (a refrain such as فَبِأَيِّ آلَاءِ رَبِّكُمَا تُكَذِّبَانِ) fit
   // equally: the first one after the verse judged last is taken.
-  function placeOnPage(phrases){
+  function placeOnPage(phrases, loose){
     const ayat=LIVE.ayat, sura=LIVE.sura;
     const runs=[];
     for(let i=0;i<ayat.length;i++) for(let n=1;n<=3&&i+n<=ayat.length;n++){
@@ -956,7 +1049,7 @@ loadSettings();
       const h=runsOf(heard).out.length;
       for(const {run, tg, len} of runs){
         if(h<0.6*len||h>1.5*len) continue;              // cheap check before lining up
-        const fit=heardThrough(heard, tg);
+        const fit=heardThrough(heard, tg, loose);
         const ahead=(run[0]-LV.lastAya-1+100000)%100000;
         if(fit>=0.3&&(!best||fit>best.fit+1e-9||(Math.abs(fit-best.fit)<=1e-9&&ahead<best.ahead)))
           best={k, tg, ayat:run, fit, ahead};
@@ -1395,6 +1488,7 @@ loadSettings();
       if(p){ LIVE.sura=+b.sura; LIVE.ayat=(p.ayat||[]).map(a=>a.aya); LIVE.pos=0; }
       return J(p ? {ok:true, page:p} : {error:'page not available offline'}); }
     if(u.indexOf('/reset')>=0){ STATE={}; ERRORS=[]; LIVE.pos=0; LV={key:null, phrases:[], lastAya:0};
+      HEARD={}; CUR={seq:-1, done:0, parts:[]};
       return J({state:{},errors:[],n_errors:0}); }
     if(u.indexOf('/selection')>=0 && opts && opts.body){
       try { return await onSelection(opts); }
@@ -2050,6 +2144,7 @@ async function send(f32, partial, seq){
     const fd=new FormData();
     fd.append('audio',encodeWav(f32,16000),'c.wav');
     if(partial) fd.append('partial','1');
+    if(S.stopping) fd.append('stop','1');     // the last phrase before Stop
     fd.append('seq',String(seq||0));
     const r=await fetch('/chunk',{method:'POST',body:fd}).then(r=>r.json());
     // A response for an OLDER phrase, or a partial that lost the race with the
@@ -3092,10 +3187,11 @@ function flushPhrase(sr){
   // The letter scorer needs every word of a verse, a short last word after a
   // pause included, so it takes phrases down to 0.4 s.
   const scorerOnly=window.MUQRI_MODELS&&MUQRI_MODELS.muaalem===false&&MUQRI_MODELS.scorer;
-  if(tot < sr*(scorerOnly?0.4:MIN_PHRASE_S)) return;
+  if(tot < sr*(scorerOnly?0.4:MIN_PHRASE_S)) return false;
   const all=new Float32Array(tot);
   let o=0;for(const b of parts){all.set(b,o);o+=b.length;}
   send(downsample(all,sr,16000), false, seq);
+  return true;
 }
 
 // Send what has been recited SO FAR, without ending the phrase. Called at each
@@ -3224,9 +3320,18 @@ async function start(){
 
 function stop(){
   // flush the phrase in progress before tearing anything down
+  // With the letter scorer, Stop always says so -- on the last phrase, or on
+  // a moment of silence when that phrase has already gone -- so a verse left
+  // pending is still judged.
+  S.stopping=true;
+  let told=false;
   if(S.ctx&&S.phrase&&S.phrase.length){
-    try{flushPhrase(S.ctx.sampleRate);}catch(e){}
+    try{told=flushPhrase(S.ctx.sampleRate);}catch(e){}
   }
+  if(!told&&S.live&&window.MUQRI_MODELS&&MUQRI_MODELS.scorer){
+    try{send(new Float32Array(1600), false, S.phraseSeq++);}catch(e){}
+  }
+  S.stopping=false;
   S.live=false;
   S.sentUpTo=0; S.paintedFinal=false;
   try{S.node&&S.node.disconnect();}catch(e){}

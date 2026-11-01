@@ -48,11 +48,14 @@
   }
 
   // The laptop's loudness step before the model (dsp.normalise_rms): the
-  // whole stretch to -23 dBFS RMS, clipped to [-1, 1].
-  function normaliseRms(x) {
+  // whole stretch to -23 dBFS RMS, clipped to [-1, 1]. With `ref`, the gain
+  // is taken from `ref` instead (a piece of a phrase, levelled by the whole
+  // phrase heard so far).
+  function normaliseRms(x, ref) {
+    const r = ref || x;
     let s = 0;
-    for (let i = 0; i < x.length; i++) s += x[i] * x[i];
-    const rms = x.length ? Math.sqrt(s / x.length) : 0;
+    for (let i = 0; i < r.length; i++) s += r[i] * r[i];
+    const rms = r.length ? Math.sqrt(s / r.length) : 0;
     if (!(rms > 0)) return Float32Array.from(x);
     const g = Math.pow(10, -23 / 20) / rms;
     return Float32Array.from(x, v => Math.max(-1, Math.min(1, v * g)));
