@@ -14,7 +14,9 @@ working files in this folder (git-ignored: model output, exam features, learner 
 3. `python export_weights.py ../../www/letter_weights.json` — trees + cut-offs.
 4. `python export_verses.py ../../www/verse_sounds.json`, then
    `python add_word_starts.py ../../www/verse_sounds.json ../../www/quran_targets.json`.
-5. `node parity_check.js` — scorer.js must match Python (copy the two new files here first).
+5. `node parity_check.js` — scorer.js must match Python (alignment, GOP, clues).
+   The card and phone scripts read `letter_weights.json` and `verse_sounds.json` from this
+   folder: copy the two new files here before running them.
 
 **Checks:** `stream_emulate.py` + `stream_card.js` (live-mode cutting on the exam),
 `cut_card.js` (cutting sounds outside the verse), `app_method_test.py` (the old app's
