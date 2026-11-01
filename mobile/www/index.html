@@ -820,9 +820,9 @@ loadSettings();
     const tg=scorerTarget(sura, spans);
     if(!tg) return J({error:'verse not available'});
     if(ACC.sig!==sig) ACC={sig, phrases:[]};
-    const trimmed=trimSilence(wavToFloat(await fd.get('audio').arrayBuffer()));
-    if(!hasSpeech(trimmed)) return J({noop:true});
-    ACC.phrases.push(await phraseLogProbs(trimmed));
+    const audio=wavToFloat(await fd.get('audio').arrayBuffer());
+    if(!hasSpeech(audio)) return J({noop:true});
+    ACC.phrases.push(await phraseLogProbs(audio));
     // Judge from the LATEST phrase the verse was heard through from, so a
     // restart drops what came before it.
     let from=-1;
@@ -844,17 +844,30 @@ loadSettings();
               state:Object.assign({},STATE), errors:ERRORS.slice(), n_errors:ERRORS.length});
   }
   // One phrase through the model: its raw log-probs and what the model wrote
-  // down. Levelled as a whole first (the model hears loudness), then 4-second
-  // windows, which keep the phone's memory near 1 GB (2 GB for a 40 s phrase
-  // in one go); the native pool runs two at a time.
-  async function phraseLogProbs(trimmed){
-    const audio=MuqriScorer.normaliseRms(trimmed);
-    const W=64000, wins=[];
-    for(let o=0;o<audio.length;o+=W) wins.push(audio.subarray(o, Math.min(o+W, audio.length)));
-    if(wins.length>1 && wins[wins.length-1].length<1600){
-      const last=wins.pop(), prev=wins.pop(), m=new Float32Array(prev.length+last.length);
-      m.set(prev); m.set(last, prev.length); wins.push(m);
+  // down. NOT trimmed: the letter weights learned on whole recordings, and
+  // the trim cut a soft verse ending (the ـِين of ٱلْعَٰلَمِينَ held long and
+  // quiet), so the verse was never heard to its end. Levelled as a whole
+  // (the model hears loudness), then cut into windows of 4 s or less --
+  // memory stays near 1 GB (2 GB for a 40 s phrase in one go) -- and into
+  // two at least once it passes 2.5 s, each cut at the quietest moment near
+  // an even split, so the native pool's two threads share the wait (an S10
+  // took 1.7 s for one 4.8 s window).
+  async function phraseLogProbs(raw){
+    const audio=MuqriScorer.normaliseRms(raw);
+    const W=64000, n=Math.max(audio.length>=40000?2:1, Math.ceil(audio.length/W)), cuts=[0];
+    for(let i=1;i<n;i++){
+      const aim=Math.round(i*audio.length/n);
+      const lo=Math.max(cuts[cuts.length-1]+8000, aim-8000), hi=Math.min(audio.length-8000, aim+8000);
+      let best=aim, bestE=Infinity;
+      for(let p=lo;p+320<=hi;p+=160){
+        let e=0; for(let q=0;q<320;q++) e+=audio[p+q]*audio[p+q];
+        if(e<bestE){ bestE=e; best=p+160; }
+      }
+      cuts.push(best);
     }
+    cuts.push(audio.length);
+    const wins=[];
+    for(let i=0;i+1<cuts.length;i++) wins.push(audio.subarray(cuts[i], cuts[i+1]));
     const tModel=performance.now();
     const outs=await Promise.all(wins.map(w=>NATIVE.logProbs({audio:f32ToB64(w)})));
     const C=outs[0].classes, T=outs.reduce((n,o)=>n+o.frames, 0);
@@ -909,9 +922,9 @@ loadSettings();
     const seq=+(opts.body.get('seq')||0);
     const key=LIVE.sura+':'+LIVE.ayat.join(',');
     if(LV.key!==key) LV={key, phrases:[], lastAya:0}; // another page: start afresh
-    const trimmed=trimSilence(wavToFloat(await opts.body.get('audio').arrayBuffer()));
-    if(!hasSpeech(trimmed)) return snap({skipped:true, reason:'quiet'});
-    const ph=await phraseLogProbs(trimmed);
+    const audio=wavToFloat(await opts.body.get('audio').arrayBuffer());
+    if(!hasSpeech(audio)) return snap({skipped:true, reason:'quiet'});
+    const ph=await phraseLogProbs(audio);
     LV.phrases.push(ph);
     if(LV.phrases.length>30) LV.phrases.shift();      // a long verse said in many short phrases
     const tPlace=performance.now();
