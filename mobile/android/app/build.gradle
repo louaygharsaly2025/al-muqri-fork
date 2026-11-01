@@ -10,7 +10,7 @@ if (keystorePropsFile.exists()) {
 android {
     namespace "com.almuqri.app"
     // Large assets shipped as Play Asset Delivery packs (keeps the base <200MB):
-    //   model_pack  = install-time (838MB model, offline from install)
+    //   model_pack  = install-time (336MB model, offline from install)
     //   audio_pack  = on-demand   (420MB recitation audio, fetched on first use)
     assetPacks = [":model_pack", ":audio_pack"]
     compileSdk rootProject.ext.compileSdkVersion
@@ -20,9 +20,10 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // 6 and 7 were uploaded and rejected for 16 KB page alignment, and a
         // version code is reserved permanently once uploaded even if the
-        // release is discarded. 11 is the build live on Play; 12 is this one.
-        versionCode 12
-        versionName "1.1"
+        // release is discarded. 11 is the build live on Play; 12 was 1.1;
+        // 13 is 1.2, the first on Qari Al-Quran's own model and letter scorer.
+        versionCode 13
+        versionName "1.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // 64-bit only. Two reasons, and the first is the blocking one:

@@ -1794,7 +1794,8 @@ function paint(st){
   $('sBad').textContent=st.n_errors||0;
   $('sOk').textContent=Object.values(ws).filter(v=>v==='good').length;
   const anyBad=Object.values(ws).some(v=>v==='bad');
-  if(anyBad&&!S.live&&!RT.active&&!S.tipShown){
+  // (Not with the letter scorer alone: it judges whole verses, not one word.)
+  if(anyBad&&!S.live&&!RT.active&&!S.tipShown&&!scorerLive()){
     S.tipShown=true;
     showTip('اضغط على أي كلمة حمراء لإعادة نطقها · tap a red word to retry',5000);
   }
@@ -2503,9 +2504,8 @@ const ABOUT_SPEC = [
    url:'https://github.com/obadx/quran-transcript', txt:'github.com/obadx/quran-transcript'},
 
   {grp:{ar:'نموذج النطق', en:'Pronunciation model'}},
-  {ar:'quran-muaalem لعبد الله. يعمل كاملًا على جهازك دون إنترنت.',
-   en:'quran-muaalem by Abdullah. Runs entirely on your device, offline.',
-   url:'https://arxiv.org/abs/2509.00094', txt:'arXiv:2509.00094'},
+  {ar:'نموذج «قارئ القرآن» الخاص، ومعه مُقيِّم يحكم على كل حرف تعلّم من تلاوات رُوجِعت يدويًّا. يعمل كاملًا على جهازك دون إنترنت، وقد يخطئ أحيانًا.',
+   en:'Qari Al-Quran’s own model, with a letter-by-letter judge learned from hand-checked recitations. Runs entirely on your device, offline, and can sometimes be wrong.'},
 
   {grp:{ar:'تلاوات', en:'Recitation audio'}},
   {ar:'تلاوات القرّاء تُنزَّل عند الطلب من خدمة QUL / Tarteel.',

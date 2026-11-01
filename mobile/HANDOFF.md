@@ -16,8 +16,9 @@ the core; some reference audio is downloaded on demand.
   window, multi‑core CPU), does CTC decode; also handles Husary per‑chapter CDN download
   and the on‑demand audio asset pack.
 - **Play Asset Delivery** (keeps base < 200 MB):
-  - `android/model_pack` — **install‑time** pack, 838 MB model (`assets/model/muaalem.onnx`),
-    read by the plugin via `getAssets()`.
+  - `android/model_pack` — **install‑time** pack, 336 MB model
+    (`assets/model/amk-qari-quran-v18-int8.onnx`; up to 1.1 it carried muaalem.onnx, 838 MB),
+    read by the plugin where the pack lies.
   - `android/audio_pack` — **on‑demand** pack, ~382 MB word‑by‑word audio
     (`assets/audio/wbw/`), fetched with `AssetPackManager`.
   - Base app: Qur'an text, phoneme targets, Husary word‑timings (`www/audio/husary_timings`),
@@ -74,8 +75,10 @@ In `store/`: `play-icon-512.png`, `feature-graphic-1024x500.png`, `listing.md`
 ## Notes / to confirm
 - **Audio licensing:** confirm rights to distribute the Husary (via QUL/Tarteel CDN) and the
   word‑by‑word mujawwad recitations before Production.
-- **Model:** "quran‑muaalem" Wav2Vec2‑BERT multi‑level CTC (arXiv:2509.00094), exported to
-  ONNX and int8‑quantized (4 s / 64000‑sample fixed window). The built model file is included
-  in `android/model_pack`; no retraining needed to build the app.
+- **Model (from 1.2):** Qari Al-Quran's own phoneme model amk_v18, int8 ONNX (any length;
+  run in ≤4 s windows), with the letter scorer in `www/scorer.js` reading its log-probs and
+  `www/letter_weights.json` + `www/verse_sounds.json`. Up to 1.1 the app used "quran‑muaalem"
+  (Wav2Vec2‑BERT multi‑level CTC, arXiv:2509.00094, 4 s fixed window); its code path remains
+  for a pack that carries it. The model file is in `android/model_pack` (not in git).
 - App id: `com.almuqri.app`; versionCode 1 / versionName "1.0" in `app/build.gradle`.
 ```

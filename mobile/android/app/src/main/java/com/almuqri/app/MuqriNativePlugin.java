@@ -144,22 +144,45 @@ public class MuqriNativePlugin extends Plugin {
     }
 
     // QARI AL-QURAN'S LETTER SCORER (www/scorer.js) reads the full log-probs of
-    // its own model, amk_v18_int8 (336 MB), not collapsed ids. No asset pack
-    // carries it yet: a test copy is pushed over USB into the app's external
-    // files folder (Android/data/<app id>/files/).
+    // its own model, amk_v18_int8 (336 MB), not collapsed ids. From 1.2 it is
+    // the model the install-time pack carries (muaalem left the pack). Read
+    // where it lies, as muaalem was; a sideloaded APK falls back to a copy in
+    // filesDir, and a development build to a copy pushed over USB into the
+    // external files folder (Android/data/<app id>/files/).
     private static final String AMK_MODEL = "amk-qari-quran-v18-int8.onnx";
+    private static final String ASSET_AMK = "model/" + AMK_MODEL;
     private OrtSession amkSession;
     private long amkLoadMs = -1;
 
     private synchronized void ensureAmkSession() throws Exception {
         if (amkSession != null) return;
         if (env == null) env = OrtEnvironment.getEnvironment();
-        File f = new File(getContext().getExternalFilesDir(null), AMK_MODEL);
-        if (f.length() <= 0) throw new Exception("no " + AMK_MODEL + " in " + f.getParent());
+        // An older version may have copied muaalem (838 MB) into filesDir;
+        // nothing reads it any more.
+        File oldCopy = new File(getContext().getFilesDir(), "muaalem.onnx");
+        if (oldCopy.exists()) oldCopy.delete();
+        String path = null;
+        try {
+            AssetPackLocation loc = apm().getPackLocation(MODEL_PACK);
+            if (loc != null && loc.assetsPath() != null) {
+                File f = new File(loc.assetsPath(), ASSET_AMK);
+                if (f.length() > 0) path = f.getAbsolutePath();
+            }
+        } catch (Exception ignored) { /* fall through */ }
+        if (path == null) {
+            File dev = new File(getContext().getExternalFilesDir(null), AMK_MODEL);
+            if (dev.length() > 0) path = dev.getAbsolutePath();
+        }
+        if (path == null) {
+            File out = new File(getContext().getFilesDir(), AMK_MODEL);
+            long assetLen = assetLength(ASSET_AMK);
+            if (!out.exists() || out.length() != assetLen) copyAsset(ASSET_AMK, out);
+            path = out.getAbsolutePath();
+        }
         long t0 = android.os.SystemClock.elapsedRealtime();
-        amkSession = env.createSession(f.getAbsolutePath(), sessionOptions());
+        amkSession = env.createSession(path, sessionOptions());
         amkLoadMs = android.os.SystemClock.elapsedRealtime() - t0;
-        android.util.Log.i("MuqriPerf", "amk session ready in " + amkLoadMs + " ms from " + f);
+        android.util.Log.i("MuqriPerf", "amk session ready in " + amkLoadMs + " ms from " + path);
     }
 
     private long assetLength(String name) throws Exception {

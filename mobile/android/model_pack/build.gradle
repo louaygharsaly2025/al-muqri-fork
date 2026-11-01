@@ -1,7 +1,8 @@
 apply plugin: 'com.android.asset-pack'
 
-// The 838MB recitation model. install-time => delivered with the app install,
-// so on-device AI works offline from first launch. Read via AssetManager.
+// The recitation model (Qari Al-Quran's own, 336 MB: model/amk-qari-quran-v18-int8.onnx;
+// muaalem's 878 MB model was carried here up to 1.1). install-time => delivered
+// with the app install, so on-device AI works offline from first launch.
 assetPack {
     packName = "model_pack"
     dynamicDelivery {
